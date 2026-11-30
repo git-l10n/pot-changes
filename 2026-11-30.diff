@@ -1,0 +1,126 @@
+
+
+#################### Mon, 30 Nov 2026 04:32:52 +0000 ####################
+
+--- po/git.pot.old	2026-11-30 04:32:52.872548077 +0000
++++ po/git.pot.new	2026-11-30 04:32:52.945547494 +0000
+@@ -4984,6 +4984,10 @@
+ "Please specify a directory on the command line"
+ msgstr ""
+ 
++#, c-format
++msgid "No exact match on refs or tags, searching to describe\n"
++msgstr ""
++
+ msgid "No hunk matches the given pattern"
+ msgstr ""
+ 
+@@ -11625,6 +11629,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "describe %s\n"
++msgstr ""
++
++#, c-format
+ msgid "destination '%s' is not a directory"
+ msgstr ""
+ 
+@@ -11688,11 +11696,14 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "did you mean \"git config set %s %s\"?"
++msgid "did you mean `--%s` (with two dashes)?"
+ msgstr ""
+ 
+ #, c-format
+-msgid "did you mean `--%s` (with two dashes)?"
++msgid ""
++"did you mean:\n"
++"\n"
++"\tgit config set %s"
+ msgstr ""
+ 
+ msgid "different"
+@@ -13510,6 +13521,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "finished search at %s\n"
++msgstr ""
++
++#, c-format
+ msgid "fixup makes commit %s empty"
+ msgstr ""
+ 
+@@ -13649,6 +13664,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "found %i tags; gave up search at %s\n"
++msgstr ""
++
++#, c-format
+ msgid "found root commit %s with invalid data"
+ msgstr ""
+ 
+@@ -16972,6 +16991,9 @@
+ msgid "missing value for '%s'"
+ msgstr ""
+ 
++msgid "missing value for 'fetch.followRemoteHEAD'"
++msgstr ""
++
+ msgid "missing value for option rebase.missingCommitsCheck. Ignoring."
+ msgstr ""
+ 
+@@ -21839,6 +21861,10 @@
+ msgid "traverse submodules recursively"
+ msgstr ""
+ 
++#, c-format
++msgid "traversed %lu commits\n"
++msgstr ""
++
+ msgid "treat 'git add -N' entries as real in the index"
+ msgstr ""
+ 
+@@ -23140,10 +23166,6 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "unrecognized %s value '%s' ignored"
+-msgstr ""
+-
+-#, c-format
+ msgid "unrecognized '--empty=' action '%s'; valid values are \"drop\", \"keep\", and \"abort\"."
+ msgstr ""
+ 
+@@ -23188,6 +23210,14 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "unrecognized fetch.followRemoteHEAD value '%s' ignored"
++msgstr ""
++
++#, c-format
++msgid "unrecognized followRemoteHEAD value '%s' ignored"
++msgstr ""
++
++#, c-format
+ msgid "unrecognized header: %s%s (%d)"
+ msgstr ""
+ 
+
+
+-------------------- git-po-helper check-po po/git.pot --------------------
+
+❌ CamelCase config variables
+    ERROR   [git.pot]   entry at L17839 (msgid): should use "core.repositoryFormatVersion" in msgid: "core.repositoryformatversion to 1.\\nPlease set it for migration"
+    ERROR   [git.pot]   entry at L17839 (msgid): should use "core.repositoryFormatVersion" in msgid: "for example:\\ngit config core.repositoryformatversion 1"
+    ERROR   [git.pot]   entry at L23528 (msgid): should use "http.proactiveAuth" in msgid: "http.proactiveauth"
+    ERROR   [git.pot]   entry at L23552 (msgid): should use "http.cookieFile" in msgid: "ing to read cookies from http.cookiefile '-'"
+    ERROR   [git.pot]   entry at L23556 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
+ERROR: 6607 entries checked, 543 config variables, 5 mismatched
+ERROR: check-po command failed
