@@ -33,3 +33,121 @@
     ERROR   [git.pot]   entry at L23373 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
 ERROR: 6558 entries checked, 540 config variables, 5 mismatched
 ERROR: check-po command failed
+
+
+#################### Mon, 07 Dec 2026 14:17:38 +0000 ####################
+
+--- po/git.pot.old	2026-12-07 14:17:38.327645703 +0000
++++ po/git.pot.new	2026-12-07 14:17:38.403645113 +0000
+@@ -1399,6 +1399,30 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "'%s' is in the middle of a bisect, use --force to delete it"
++msgstr ""
++
++#, c-format
++msgid "'%s' is in the middle of a cherry-pick or revert, use --force to delete it"
++msgstr ""
++
++#, c-format
++msgid "'%s' is in the middle of a cherry-pick, use --force to delete it"
++msgstr ""
++
++#, c-format
++msgid "'%s' is in the middle of a rebase, use --force to delete it"
++msgstr ""
++
++#, c-format
++msgid "'%s' is in the middle of a revert, use --force to delete it"
++msgstr ""
++
++#, c-format
++msgid "'%s' is in the middle of an am session, use --force to delete it"
++msgstr ""
++
++#, c-format
+ msgid "'%s' is not a .git file, error code %d"
+ msgstr ""
+ 
+@@ -3131,8 +3155,8 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "Checking connectivity (%d object)"
+-msgid_plural "Checking connectivity (%d objects)"
++msgid "Checking connectivity (%u object)"
++msgid_plural "Checking connectivity (%u objects)"
+ msgstr[0] ""
+ msgstr[1] ""
+ 
+@@ -6538,7 +6562,7 @@
+ "the name of your current branch.  To push to the upstream branch\n"
+ "on the remote, use\n"
+ "\n"
+-"    git push %s HEAD:%s\n"
++"    git push %s %s\n"
+ "\n"
+ "To push to the branch of the same name on the remote, use\n"
+ "\n"
+@@ -14217,25 +14241,27 @@
+ msgstr ""
+ 
+ msgid ""
+-"git multi-pack-index [<options>] compact [--[no-]incremental]\n"
+-"  [--[no-]bitmap] [--base=<checksum>] [--[no-]write-chain-file]\n"
+-"  <from> <to>"
++"git multi-pack-index compact [--object-dir=<dir>] [--[no-]progress]\n"
++"  [--[no-]incremental] [--[no-]bitmap] [--base=<checksum>]\n"
++"  [--[no-]write-chain-file] <from> <to>"
+ msgstr ""
+ 
+-msgid "git multi-pack-index [<options>] expire"
++msgid "git multi-pack-index expire [--object-dir=<dir>] [--[no-]progress]"
+ msgstr ""
+ 
+-msgid "git multi-pack-index [<options>] repack [--batch-size=<size>]"
++msgid ""
++"git multi-pack-index repack [--object-dir=<dir>] [--[no-]progress]\n"
++"  [--batch-size=<size>]"
+ msgstr ""
+ 
+-msgid "git multi-pack-index [<options>] verify"
++msgid "git multi-pack-index verify [--object-dir=<dir>] [--[no-]progress]"
+ msgstr ""
+ 
+ msgid ""
+-"git multi-pack-index [<options>] write [--preferred-pack=<pack>]\n"
+-"  [--[no-]bitmap] [--[no-]incremental] [--[no-]stdin-packs]\n"
+-"  [--refs-snapshot=<path>] [--[no-]write-chain-file]\n"
+-"  [--base=<checksum>]"
++"git multi-pack-index write [--object-dir=<dir>] [--[no-]progress]\n"
++"  [--preferred-pack=<pack>] [--[no-]bitmap] [--[no-]incremental]\n"
++"  [--[no-]stdin-packs] [--refs-snapshot=<path>]\n"
++"  [--[no-]write-chain-file] [--base=<checksum>]"
+ msgstr ""
+ 
+ msgid "git mv [-v] [-f] [-n] [-k] <source> <destination>"
+@@ -20286,10 +20312,6 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "short read (expected %<PRIuMAX> bytes, read %<PRIuMAX>)"
+-msgstr ""
+-
+-#, c-format
+ msgid "short read while indexing %s"
+ msgstr ""
+ 
+
+
+-------------------- git-po-helper check-po po/git.pot --------------------
+
+❌ CamelCase config variables
+    ERROR   [git.pot]   entry at L17689 (msgid): should use "core.repositoryFormatVersion" in msgid: "core.repositoryformatversion to 1.\\nPlease set it for migration"
+    ERROR   [git.pot]   entry at L17689 (msgid): should use "core.repositoryFormatVersion" in msgid: "for example:\\ngit config core.repositoryformatversion 1"
+    ERROR   [git.pot]   entry at L23378 (msgid): should use "http.proactiveAuth" in msgid: "http.proactiveauth"
+    ERROR   [git.pot]   entry at L23402 (msgid): should use "http.cookieFile" in msgid: "ing to read cookies from http.cookiefile '-'"
+    ERROR   [git.pot]   entry at L23406 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
+ERROR: 6563 entries checked, 540 config variables, 5 mismatched
+ERROR: check-po command failed
