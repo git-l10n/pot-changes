@@ -1,0 +1,142 @@
+
+
+#################### Mon, 07 Dec 2026 02:55:16 +0000 ####################
+
+--- po/git.pot.old	2026-12-07 02:55:15.913334017 +0000
++++ po/git.pot.new	2026-12-07 02:55:15.993333636 +0000
+@@ -1369,6 +1369,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "'%s' is '%s', the same as the object format"
++msgstr ""
++
++#, c-format
+ msgid "'%s' is a main working tree"
+ msgstr ""
+ 
+@@ -8942,10 +8946,6 @@
+ msgid "can't load tree %s"
+ msgstr ""
+ 
+-#, c-format
+-msgid "can't map object %s while writing pack"
+-msgstr ""
+-
+ #, perl-format
+ msgid "can't open file %s"
+ msgstr ""
+@@ -10097,6 +10097,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "config '%s' exists but was not copied to the worktree config because it does not point to a gitdir for the current worktree."
++msgstr ""
++
++#, c-format
+ msgid "config '%s' has no value"
+ msgstr ""
+ 
+@@ -10392,12 +10396,6 @@
+ msgid "could not configure remote in '%s'"
+ msgstr ""
+ 
+-msgid "could not convert object"
+-msgstr ""
+-
+-msgid "could not convert object from delta"
+-msgstr ""
+-
+ #, c-format
+ msgid ""
+ "could not convert the following graft(s):\n"
+@@ -11800,7 +11798,7 @@
+ msgid "display notes for pretty format"
+ msgstr ""
+ 
+-msgid "display some basic statistics (objects, packfiles and memory)"
++msgid "display some basic statistics (objects and memory)"
+ msgstr ""
+ 
+ msgid "do a real merge instead of a trivial merge"
+@@ -13141,7 +13139,7 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "failed to set a valid default config for 'submodule.%s.gitdir'. Please ensure it is set, for example by running something like: 'git config submodule.%s.gitdir .git/modules/%s'"
++msgid "failed to set a valid default config for 'submodule.%s.gitdir'. Please ensure it is set, for example by running something like: 'git config submodule.%s.gitdir %s%s'"
+ msgstr ""
+ 
+ msgid "failed to set extensions.worktreeConfig setting"
+@@ -14374,25 +14372,27 @@
+ msgstr ""
+ 
+ msgid ""
+-"git multi-pack-index [<options>] compact [--[no-]incremental]\n"
+-"  [--[no-]bitmap] [--base=<checksum>] [--[no-]write-chain-file]\n"
+-"  <from> <to>"
++"git multi-pack-index compact [--object-dir=<dir>] [--[no-]progress]\n"
++"  [--[no-]incremental] [--[no-]bitmap] [--base=<checksum>]\n"
++"  [--[no-]write-chain-file] <from> <to>"
+ msgstr ""
+ 
+-msgid "git multi-pack-index [<options>] expire"
++msgid "git multi-pack-index expire [--object-dir=<dir>] [--[no-]progress]"
+ msgstr ""
+ 
+-msgid "git multi-pack-index [<options>] repack [--batch-size=<size>]"
++msgid ""
++"git multi-pack-index repack [--object-dir=<dir>] [--[no-]progress]\n"
++"  [--batch-size=<size>]"
+ msgstr ""
+ 
+-msgid "git multi-pack-index [<options>] verify"
++msgid "git multi-pack-index verify [--object-dir=<dir>] [--[no-]progress]"
+ msgstr ""
+ 
+ msgid ""
+-"git multi-pack-index [<options>] write [--preferred-pack=<pack>]\n"
+-"  [--[no-]bitmap] [--[no-]incremental] [--[no-]stdin-packs]\n"
+-"  [--refs-snapshot=<path>] [--[no-]write-chain-file]\n"
+-"  [--base=<checksum>]"
++"git multi-pack-index write [--object-dir=<dir>] [--[no-]progress]\n"
++"  [--preferred-pack=<pack>] [--[no-]bitmap] [--[no-]incremental]\n"
++"  [--[no-]stdin-packs] [--refs-snapshot=<path>]\n"
++"  [--[no-]write-chain-file] [--base=<checksum>]"
+ msgstr ""
+ 
+ msgid "git mv [-v] [-f] [-n] [-k] <source> <destination>"
+@@ -16047,10 +16047,6 @@
+ msgid "invalid object name '%.*s'."
+ msgstr ""
+ 
+-#, c-format
+-msgid "invalid object position in pack index for %s (corrupt index?)"
+-msgstr ""
+-
+ msgid "invalid object type"
+ msgstr ""
+ 
+@@ -20473,10 +20469,6 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "short read (expected %<PRIuMAX> bytes, read %<PRIuMAX>)"
+-msgstr ""
+-
+-#, c-format
+ msgid "short read while indexing %s"
+ msgstr ""
+ 
+
+
+-------------------- git-po-helper check-po po/git.pot --------------------
+
+❌ CamelCase config variables
+    ERROR   [git.pot]   entry at L17835 (msgid): should use "core.repositoryFormatVersion" in msgid: "core.repositoryformatversion to 1.\\nPlease set it for migration"
+    ERROR   [git.pot]   entry at L17835 (msgid): should use "core.repositoryFormatVersion" in msgid: "for example:\\ngit config core.repositoryformatversion 1"
+    ERROR   [git.pot]   entry at L23524 (msgid): should use "http.proactiveAuth" in msgid: "http.proactiveauth"
+    ERROR   [git.pot]   entry at L23548 (msgid): should use "http.cookieFile" in msgid: "ing to read cookies from http.cookiefile '-'"
+    ERROR   [git.pot]   entry at L23552 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
+ERROR: 6604 entries checked, 543 config variables, 5 mismatched
+ERROR: check-po command failed
