@@ -1,0 +1,48 @@
+
+
+#################### Tue, 08 Dec 2026 14:59:49 +0000 ####################
+
+--- po/git.pot.old	2026-12-08 14:59:49.776868999 +0000
++++ po/git.pot.new	2026-12-08 14:59:49.924871554 +0000
+@@ -2028,7 +2028,7 @@
+ msgid "--drop-filtered cannot be used while another operation (merge, rebase, am, cherry-pick, revert, or bisect) is in progress"
+ msgstr ""
+ 
+-msgid "--drop-filtered only supports --filter=blob:limit=<n> for now"
++msgid "--drop-filtered only supports --filter=blob:none and --filter=blob:limit=<n> for now"
+ msgstr ""
+ 
+ msgid "--drop-filtered requires --filter"
+@@ -9143,10 +9143,6 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "cannot drop '%s' (%s): it is referenced by the current index"
+-msgstr ""
+-
+-#, c-format
+ msgid "cannot drop merge commit: %s"
+ msgstr ""
+ 
+@@ -12799,6 +12795,9 @@
+ msgid "failed to encode '%s' from %s to %s"
+ msgstr ""
+ 
++msgid "failed to enumerate promisor objects"
++msgstr ""
++
+ #, c-format
+ msgid "failed to exec '%s'"
+ msgstr ""
+
+
+-------------------- git-po-helper check-po po/git.pot --------------------
+
+❌ CamelCase config variables
+    ERROR   [git.pot]   entry at L17832 (msgid): should use "core.repositoryFormatVersion" in msgid: "core.repositoryformatversion to 1.\\nPlease set it for migration"
+    ERROR   [git.pot]   entry at L17832 (msgid): should use "core.repositoryFormatVersion" in msgid: "for example:\\ngit config core.repositoryformatversion 1"
+    ERROR   [git.pot]   entry at L23521 (msgid): should use "http.proactiveAuth" in msgid: "http.proactiveauth"
+    ERROR   [git.pot]   entry at L23545 (msgid): should use "http.cookieFile" in msgid: "ing to read cookies from http.cookiefile '-'"
+    ERROR   [git.pot]   entry at L23549 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
+ERROR: 6604 entries checked, 543 config variables, 5 mismatched
+ERROR: check-po command failed
