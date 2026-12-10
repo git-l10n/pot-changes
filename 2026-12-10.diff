@@ -1,0 +1,91 @@
+
+
+#################### Thu, 10 Dec 2026 04:41:35 +0000 ####################
+
+--- po/git.pot.old	2026-12-10 04:41:35.304043960 +0000
++++ po/git.pot.new	2026-12-10 04:41:35.355044796 +0000
+@@ -2223,6 +2223,9 @@
+ msgid "--remerge-diff does not make sense"
+ msgstr ""
+ 
++msgid "--remove-worktrees can only be used when deleting branches"
++msgstr ""
++
+ msgid "--reschedule-failed-exec requires --exec or --interactive"
+ msgstr ""
+ 
+@@ -5667,6 +5670,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "Removed worktree '%s'.\n"
++msgstr ""
++
++#, c-format
+ msgid "Removing %s\n"
+ msgstr ""
+ 
+@@ -5971,6 +5978,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "Skipping '%s' (checked out in '%s')\n"
++msgstr ""
++
++#, c-format
+ msgid "Skipping repository %s\n"
+ msgstr ""
+ 
+@@ -7256,6 +7267,10 @@
+ msgstr[1] ""
+ 
+ #, c-format
++msgid "Would remove worktree '%s'.\n"
++msgstr ""
++
++#, c-format
+ msgid "Would set upstream of '%s' to '%s' of '%s'\n"
+ msgstr ""
+ 
+@@ -9077,6 +9092,10 @@
+ msgstr ""
+ 
+ #, c-format
++msgid "cannot convert commit header '%.*s': it looks like it holds an object ID"
++msgstr ""
++
++#, c-format
+ msgid "cannot copy '%s' to '%s'"
+ msgstr ""
+ 
+@@ -10093,7 +10112,7 @@
+ msgstr ""
+ 
+ #, c-format
+-msgid "config '%s' exists but was not copied to the worktree config because it does not point to a gitdir for the current worktree."
++msgid "config '%s' exists but was not copied to the worktree config because it does not point to a gitdir for the current worktree"
+ msgstr ""
+ 
+ #, c-format
+@@ -19777,6 +19796,9 @@
+ msgid "remove submodule working trees even if they contain local changes"
+ msgstr ""
+ 
++msgid "remove the worktrees that have the deleted branches checked out"
++msgstr ""
++
+ msgid "remove unnecessary whitespace"
+ msgstr ""
+ 
+
+
+-------------------- git-po-helper check-po po/git.pot --------------------
+
+❌ CamelCase config variables
+    ERROR   [git.pot]   entry at L17851 (msgid): should use "core.repositoryFormatVersion" in msgid: "core.repositoryformatversion to 1.\\nPlease set it for migration"
+    ERROR   [git.pot]   entry at L17851 (msgid): should use "core.repositoryFormatVersion" in msgid: "for example:\\ngit config core.repositoryformatversion 1"
+    ERROR   [git.pot]   entry at L23540 (msgid): should use "http.proactiveAuth" in msgid: "http.proactiveauth"
+    ERROR   [git.pot]   entry at L23564 (msgid): should use "http.cookieFile" in msgid: "ing to read cookies from http.cookiefile '-'"
+    ERROR   [git.pot]   entry at L23568 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
+ERROR: 6609 entries checked, 543 config variables, 5 mismatched
+ERROR: check-po command failed
