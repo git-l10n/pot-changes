@@ -118,13 +118,13 @@ jobs:
           mkdir -p po/ &&
           if test -f po/git.pot
           then
-            msgcat --no-location --sort-output --no-wrap po/git.pot |
+            msgcat --no-location --no-wrap po/git.pot |
               sed -e '1,/^$/d' >po/git.pot.old
           else
               touch po/git.pot.old
           fi &&
           cp ../git/po/git.pot po/git.pot &&
-          msgcat --no-location --sort-output --no-wrap po/git.pot |
+          msgcat --no-location --no-wrap po/git.pot |
             sed -e '1,/^$/d' >po/git.pot.new &&
           date=$(date "+%Y-%m-%d") &&
           diff=${date}.diff &&
