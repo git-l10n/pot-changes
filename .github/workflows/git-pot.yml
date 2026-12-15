@@ -43,9 +43,9 @@ jobs:
           ) &&
           if diff footprint.remote footprint.last
           then
-            echo "status=skip" >> $GITHUB_OUTPUT
+            echo "status=skip" >> "$GITHUB_OUTPUT"
           else
-            echo "status=no" >> $GITHUB_OUTPUT
+            echo "status=no" >> "$GITHUB_OUTPUT"
           fi
       - name: clone pot/${{ matrix.branch }} branch of current repository
         if: steps.skip-if-redundant.outputs.status != 'skip'
@@ -101,14 +101,46 @@ jobs:
             git add po/git.pot &&
             git commit -m "Initialize po/git.pot"
           fi
-      - uses: actions/setup-go@v5
-        if: steps.skip-if-redundant.outputs.status != 'skip'
-        with:
-          go-version: '^1.18'
-          cache: false
       - name: Install git-po-helper
         if: steps.skip-if-redundant.outputs.status != 'skip'
-        run: go install github.com/git-l10n/git-po-helper@main
+        env:
+          GIT_PO_HELPER_VERSION: ${{ vars.GIT_PO_HELPER_VERSION }}
+        run: |
+          releases=https://github.com/git-l10n/git-po-helper/releases
+          tag="$GIT_PO_HELPER_VERSION"
+          if test -z "$tag"
+          then
+            release_url=$(curl --fail --silent --show-error --head --location \
+              --retry 3 --output /dev/null --write-out '%{url_effective}' \
+              "$releases/latest")
+            tag=${release_url#"$releases/tag/"}
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          then
+            echo 'Expected a git-po-helper release tag (vMAJOR.MINOR.PATCH)' >&2
+            exit 1
+          fi
+
+          arch=$(dpkg --print-architecture)
+          asset="git-po-helper-linux-$arch"
+          url="$releases/download/$tag"
+          echo "Installing $asset from release $tag"
+          install_dir=$(mktemp -d "$RUNNER_TEMP/git-po-helper.XXXXXXXX")
+          cd "$install_dir"
+          curl --fail --fail-early --silent --show-error --location --retry 3 \
+            --remote-name "$url/$asset" --remote-name "$url/$asset.sha256"
+          # Reject checksums that only verify an unrelated file.
+          checksum=$(cat "$asset.sha256")
+          if [[ ! "$checksum" =~ ^[[:xdigit:]]{64}" "[\ *]"$asset"$ ]]
+          then
+            echo "Invalid checksum file for $asset" >&2
+            exit 1
+          fi
+          sha256sum --check --strict "$asset.sha256"
+          chmod +x "$asset"
+          mv "$asset" git-po-helper
+          ./git-po-helper version
+          printf '%s\n' "$install_dir" >>"$GITHUB_PATH"
       - name: upload changes and report
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: |
@@ -130,7 +162,7 @@ jobs:
           diff=${date}.diff &&
           if ! diff -q po/git.pot.old po/git.pot.new
           then
-            printf "\n\n#################### $(date -R) ####################\n\n" >>"$diff"
+            printf "\n\n#################### %s ####################\n\n" "$(date -R)" >>"$diff"
             ( diff -u po/git.pot.old po/git.pot.new >>"$diff" || true ) &&
             ( cd ../git && git-po-helper check-po po/git.pot 2>&1 || true ) >check-pot.txt &&
             if test -s check-pot.txt
@@ -150,4 +182,4 @@ jobs:
           git push \
             https://${{ env.LOGIN_NAME }}:${{ secrets.PUSH_TOKEN }}@github.com/${{ github.repository }} \
             HEAD &&
-          printf >&2 "\n$report_msg\n"
+          printf >&2 "\n%s\n" "$report_msg"
