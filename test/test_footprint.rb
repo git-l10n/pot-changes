@@ -35,6 +35,15 @@ class FootprintTest < WorkflowTest
     @env["A"] = @a
     stub_command("sleep", ":")
     stub_command("git", <<~'BASH')
+      fail_git () {
+        if [[ $FAULT == "$1" ]]
+        then
+          if [[ $RECOVER == yes && $(grep -c "^git $2 .*owner/test" "$LOG") == 3 ]]; then return; fi
+          if [[ $2 == clone ]]; then mkdir "$3"; touch "$3/partial"; fi
+          printf '%s' "$GIT_ERROR" >&2
+          exit "${GIT_RC:-128}"
+        fi
+      }
       case "$1" in
         commit) test "$FAULT" != commit || exit 42 ;;
         ls-remote)
@@ -46,7 +55,7 @@ class FootprintTest < WorkflowTest
           if test "$repo" = target
           then
             case "$FAULT" in
-              network) exit 128 ;;
+              network) fail_git network ls-remote ;;
               short) printf 'abcd\t%s\n' "$4"; exit ;;
               wrong) printf '%s\trefs/heads/other\n' "$A"; exit ;;
             esac
@@ -57,6 +66,10 @@ class FootprintTest < WorkflowTest
             git)
               repo=source
               test "$FAULT" != source-clone || exit 128
+              if [[ $FAULT == tag ]]
+              then
+                "$GIT" -C "$RUNNER_TEMP/source" update-ref -d refs/heads/master
+              fi
               if test -n "$TARGET_AT_CLONE"
               then
                 "$GIT" -C "$RUNNER_TEMP/target" update-ref refs/heads/pot/master "$TARGET_AT_CLONE"
@@ -65,7 +78,7 @@ class FootprintTest < WorkflowTest
               then
                 "$GIT" -C "$RUNNER_TEMP/source" update-ref refs/heads/master "$MOVE_SOURCE"
               fi ;;
-            pot-changes) repo=target; test "$FAULT" != clone || exit 128 ;;
+            pot-changes) repo=target; fail_git clone clone pot-changes ;;
           esac
           exec "$GIT" clone "${@:2:$#-3}" "file://$RUNNER_TEMP/$repo" "${!#}" ;;
         push)
@@ -94,8 +107,8 @@ class FootprintTest < WorkflowTest
         "$GIT" -C "$RUNNER_TEMP/target" update-ref refs/heads/pot/master "$MOVE_TARGET"
       fi
       case "$FAULT" in
-        403|404|503) echo "$FAULT"; exit ;;
-        timeout) exit 28 ;;
+        403|404|429|503) echo "$FAULT"; exit ;;
+        timeout) echo 404; exit 28 ;;
       esac
       if [[ $url == */pot/master/* ]]
       then
@@ -167,6 +180,12 @@ class FootprintTest < WorkflowTest
       @log << output
       @calls = File.read(@env["LOG"])
       fields = File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
+      if id == "skip-if-redundant"
+        assert_empty Dir["#{dir}/.prepare-pot.*"]
+        assert_equal fault != "missing-script", File.file?("#{dir}/.github/scripts/prepare-pot.sh")
+        assert_empty fields unless status.success?
+        assert_equal 2, File.readlines(@env["GITHUB_OUTPUT"]).length if status.success?
+      end
       fields["outcome"] = status.success? ? "success" : "failure"
       results[id] = fields
       refute_includes output + @calls + File.read(@env["GITHUB_OUTPUT"]), TOKEN
@@ -314,6 +333,7 @@ class FootprintTest < WorkflowTest
     check_summary(@a, "Skipped")
     assert_includes @calls, "git clone"
     run_job("404", skip: true)
+    assert_equal 1, @calls.scan(/^curl /).length
     assert_equal 1, @calls.scan(/^git clone /).length
     assert_equal first, head
   end
@@ -344,10 +364,12 @@ class FootprintTest < WorkflowTest
     assert report.start_with?(old_report)
     assert_includes report, "-B\n+A"
     after = head
+    rollback = report
     run_job(skip: true)
     check_summary(@a, "Skipped")
     refute_match(/^git clone /, @calls)
     assert_equal after, head
+    assert_equal rollback, report
   end
 
   def test_target_moves_after_raw_read
@@ -379,31 +401,129 @@ class FootprintTest < WorkflowTest
     check_tree(@a, "A")
   end
 
+  def test_tree_hit_rechecks_target_and_bounds_movement
+    run_job
+    @env["FIRST"] = head
+    tree = git("target", "rev-parse", "#{REF}^{tree}")
+    @env.update("GIT_AUTHOR_NAME" => "Tester", "GIT_AUTHOR_EMAIL" => "test@example.org",
+                "GIT_COMMITTER_NAME" => "Tester", "GIT_COMMITTER_EMAIL" => "test@example.org")
+    @env["SECOND"] = git("target", "commit-tree", tree, "-p", REF, "-m", "same record")
+    stub_command("cmp", <<~'BASH')
+      /usr/bin/cmp "$@"
+      ref=refs/heads/pot/master
+      repo=$RUNNER_TEMP/target
+      next=$SECOND
+      if [[ $("$GIT" -C "$repo" rev-parse "$ref") == "$SECOND" ]]; then next=$FIRST; fi
+      "$GIT" -C "$repo" update-ref "$ref" "$next"
+    BASH
+    run_job("404", code: 1)
+    assert_equal 3, @calls.scan(/^git ls-remote .* refs\/heads\/master$/).length
+    assert_equal 6, @calls.scan(/^git ls-remote .*pot\/master/).length
+    assert_equal 3, @calls.scan(/^curl /).length
+    assert_equal 3, @calls.scan(/^git clone .*pot-changes$/).length
+    refute_match(/^git (push|init|clone .* git$)/, @calls)
+  end
+
+  def test_comparison_status
+    run_job
+    before = head
+    stub_command("cmp", 'exit "$CMP_RC"')
+    @env["CMP_RC"] = "0"
+    run_job(skip: true)
+    refute_match(/^git clone /, @calls)
+    @env["CMP_RC"] = "2"
+    ["", "404"].each do |fault|
+      run_job(fault, code: 1)
+      assert_equal 1, @calls.scan(/^cmp /).length
+      refute_match(/^git (push|init|clone .* git$)/, @calls)
+      assert_equal before, head
+    end
+    @env["CMP_RC"] = "1"
+    git("source", "update-ref", "refs/heads/master", @a)
+    run_job
+    assert_equal 3, @calls.scan(/^cmp /).length
+    check_tree(@a, "A")
+  end
+
   def test_existing_history_without_footprint
+    stub_command("cmp", "exit 2")
     git("seed", "push", "../target", "master:#{REF}")
     run_job
+    refute_match(/^cmp /, @calls)
     refute_match(/^git init /, @calls)
     git("target", "merge-base", "--is-ancestor", @b, REF)
     check_tree(@b, "B")
   end
 
   def test_lookup_and_read_errors
+    run_job(source: @a)
+    git("source", "update-ref", "refs/heads/master", @b)
     run_job
     before = head
+    old_report = report
     git("source", "update-ref", "refs/heads/master", @a)
-    %w[network short wrong timeout 403 503 clone source-clone].each do |fault|
+    %w[short wrong timeout 403 429 503 source-clone].each do |fault|
       run_job(fault, code: 1)
       check_summary("-", "Failed")
       refute_match(/^git (init|push) /, @calls)
-      assert_equal 3, @calls.scan(/^curl /).length if %w[timeout 403 503].include?(fault)
-      assert_equal 3, @calls.scan(/^git clone .*pot-changes$/).length if fault == "clone"
+      assert_equal 1, @calls.scan(/^git ls-remote .* refs\/heads\/master$/).length
+      assert_equal 1, @calls.scan(/^git ls-remote .*pot\/master/).length
+      assert_equal 3, @calls.scan(/^curl /).length if %w[timeout 429 503].include?(fault)
+      assert_equal 1, @calls.scan(/^curl /).length if fault == "403"
+      assert_equal 0, @calls.scan(/^curl /).length if %w[short wrong].include?(fault)
       assert_equal 3, @calls.scan(/^git clone .* git$/).length if fault == "source-clone"
-      assert_equal 3, @calls.scan(/^git ls-remote .*pot\/master/).length if fault == "network"
+      assert_equal (%w[timeout 429 503 source-clone].include?(fault) ? 2 : 0), @calls.scan(/^sleep /).length
+      assert_equal before, head
+      assert_equal old_report, report
     end
     git("source", "update-ref", "-d", "refs/heads/master")
     run_job(code: 1)
+    assert_equal 1, @calls.scan(/^git ls-remote /).length
     refute_match(/^git (init|clone|push) /, @calls)
     assert_equal before, head
+    git("source", "update-ref", "refs/tags/master", @a)
+    git("source", "update-ref", "refs/heads/master", @a)
+    run_job("tag", code: 1)
+    assert_equal 1, @calls.scan(/^git clone .* git$/).length
+    refute_match(/^(sleep |git (init|push) )/, @calls)
+    assert_equal before, head
+  end
+
+  def test_git_retry_budget
+    run_job(source: @a)
+    assert_equal 1, @calls.scan(/^git ls-remote .*owner\/test #{REF}$/).length
+    refute_match(/^sleep /, @calls)
+    assert_equal 1, @calls.scan(/^git init /).length
+    git("source", "update-ref", "refs/heads/master", @b)
+    run_job
+    assert_equal 1, @calls.scan(/^git ls-remote .*pot\/master/).length
+    assert_equal 1, @calls.scan(/^git clone .*pot-changes$/).length
+    before = head
+    old_report = report
+    git("source", "update-ref", "refs/heads/master", @a)
+    {"network" => /^git ls-remote .*owner\/test #{REF}$/,
+     "clone" => /^git clone .*pot\/master https:\/\/github.com\/owner\/test pot-changes$/}.each do |fault, operation|
+      failures = ["", "连接失败", "connection failed", "HTTP 403", "404"].map { |message| ["128", message] }
+      failures << ["2", "missing"] if fault == "clone"
+      failures.each do |rc, message|
+        @env.update("GIT_ERROR" => message, "GIT_RC" => rc)
+        run_job(fault, code: 1)
+        attempts = rc == "2" ? 1 : 3
+        assert_equal attempts, @calls.scan(operation).length
+        assert_equal attempts - 1, @calls.scan(/^sleep /).length
+        assert_equal 1, @calls.scan(/^git ls-remote .* refs\/heads\/master$/).length
+        refute_match(/^git (init|push|clone .* git$)/, @calls)
+        assert_equal before, head
+        assert_equal old_report, report
+      end
+      @env.update("RECOVER" => "yes", "GIT_RC" => "128")
+      run_job(fault)
+      assert_equal 3, @calls.scan(operation).length
+      assert_equal 2, @calls.scan(/^sleep /).length
+      check_tree(@a, "A")
+      git("target", "update-ref", REF, before)
+      @env.delete("RECOVER")
+    end
   end
 
   {"interrupt" => 97, "reject" => 1, "lost" => 128}.each do |fault, code|

@@ -5,116 +5,190 @@ upstream=https://github.com/git/git.git
 target="https://github.com/$GITHUB_REPOSITORY"
 ref="refs/heads/$BRANCH"
 pot_ref="refs/heads/pot/$BRANCH"
+readonly max_attempts=3 max_snapshots=3
 
-# Only ls-remote's explicit no-match result means an absent ref.
-lookup () {
-  local line oid attempt
-  for attempt in 1 2 3
+# Only for ls-remote and clone. Discard partial output before retrying.
+retry_git () {
+  local attempt rc output destination=$1
+  shift
+  for ((attempt=1; attempt<=max_attempts; attempt++))
   do
-    if line=$(git ls-remote --exit-code "$1" "$2")
+    if output=$(git "$@")
     then
-      oid=${line%%$'\t'*}
-      if [[ $oid =~ ^[0-9a-f]{40}$ && $line == "$oid"$'\t'"$2" ]]
-      then
-        echo "$oid"
-        return 0
-      fi
-      echo "Invalid ls-remote response for $2" >&2
-      return 1
-    elif test "$?" = 2
-    then
-      return 0
+      printf '%s' "$output"
+      return
+    else
+      rc=$?
     fi
-    sleep "$attempt"
+    if [[ -n $destination ]]; then rm -rf -- "$destination" || return 1; fi
+    if ((rc != 128 || attempt == max_attempts)); then return "$rc"; fi
+    sleep "$attempt" || return 1
   done
-  return 1
 }
 
-skip_if_current () {
-  local current
-  current=$(lookup "$target" "$pot_ref")
-  if test "$current" != "$target_oid"
+# Map ls-remote's no-match status to an empty OID only here.
+lookup () {
+  local line oid rc
+  if line=$(retry_git "" ls-remote --exit-code "$1" "$2")
   then
-    return 0
+    oid=${line%%$'\t'*}
+    if [[ $oid =~ ^[0-9a-f]{40}$ && $line == "$oid"$'\t'"$2" ]]
+    then
+      echo "$oid"
+      return
+    fi
+    echo "Invalid ls-remote response for $2" >&2
+    return 1
+  else
+    rc=$?
+    [[ $rc == 2 ]]
   fi
-  printf 'status=skip\noid=%s\n' "$source_oid" >>"$GITHUB_OUTPUT"
-  exit 0
 }
 
 clone_branch () {
-  local attempt
-  for attempt in 1 2 3
+  local actual_ref oid
+  retry_git "$3" clone --depth 1 --single-branch --branch "$1" "$2" "$3" >&2 || return 1
+  # A deleted branch can otherwise resolve to a same-named tag.
+  actual_ref=$(git -C "$3" symbolic-ref HEAD) || return 1
+  [[ $actual_ref == "refs/heads/$1" ]] || return 1
+  oid=$(git -C "$3" rev-parse HEAD) || return 1
+  [[ $oid =~ ^[0-9a-f]{40}$ ]] || return 1
+  echo "$oid"
+}
+
+download_record () {
+  local url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$1/.latest-footprint"
+  local attempt code
+  for ((attempt=1; attempt<=max_attempts; attempt++))
   do
-    if git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+    if code=$(curl -q -sS -o footprint.last -w '%{http_code}' "$url")
     then
-      # A deleted branch can otherwise resolve to a same-named tag.
-      test "$(git -C "$3" symbolic-ref HEAD)" = "refs/heads/$1"
-      return 0
+      case "$code" in
+        200|404) echo "$code"; return ;;
+        429|5[0-9][0-9]) echo "HTTP $code reading $url" >&2 ;;
+        *) echo "HTTP $code reading $url" >&2; return 1 ;;
+      esac
     fi
-    sleep "$attempt"
+    rm -f footprint.last || return 1
+    if ((attempt == max_attempts)); then return 1; fi
+    sleep "$attempt" || return 1
   done
+}
+
+write_record () {
+  printf '%s\t%s\n' "$1" "$ref" >footprint.remote
+}
+
+# Only a missing tree entry is a normal miss. Preserve cmp's status.
+record_matches () {
+  if [[ $1 == pot-changes/.latest-footprint && ! -e $1 && ! -L $1 ]]; then return 1; fi
+  cmp -s footprint.remote "$1"
+}
+
+tree_decision () {
+  local rc
+  if record_matches pot-changes/.latest-footprint
+  then
+    echo hit
+  else
+    rc=$?
+    [[ $rc == 1 ]] || return 1
+    echo generate
+  fi
+}
+
+remote_matches () {
+  local code
+  code=$(download_record "$1") || return 2
+  [[ $code == 200 ]] || return 1
+  record_matches footprint.last
+}
+
+# Return a decision on stdout, reserving nonzero status for errors.
+prepare_target () {
+  local head rc
+  if [[ -z $1 ]]
+  then
+    git init --initial-branch "pot/$BRANCH" pot-changes >&2 || return 1
+    git -C pot-changes remote add origin "$target" || return 1
+    echo generate
+    return
+  fi
+
+  if remote_matches "$1"
+  then
+    echo hit
+    return
+  else
+    rc=$?
+    [[ $rc == 1 ]] || return 1
+  fi
+
+  head=$(clone_branch "pot/$BRANCH" "$target" pot-changes) || return 1
+  if [[ $head != "$1" ]]
+  then
+    echo moved
+  else
+    tree_decision
+  fi
+}
+
+target_current () {
+  local current
+  current=$(lookup "$target" "$pot_ref") || return 2
+  [[ $current == "$1" ]]
+}
+
+report_result () {
+  printf 'status=%s\noid=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT"
+}
+
+main () {
+  local round source_oid target_oid decision rc path
+  for path in git pot-changes footprint.remote
+  do
+    if [[ -e $path || -L $path ]]; then echo "Already exists: $path" >&2; return 1; fi
+  done
+  work=$(mktemp -d "$PWD/.prepare-pot.XXXXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  cd "$work"
+
+  for ((round=1; round<=max_snapshots; round++))
+  do
+    source_oid=$(lookup "$upstream" "$ref")
+    if [[ -z $source_oid ]]; then echo "Missing upstream $ref" >&2; return 1; fi
+    write_record "$source_oid"
+    target_oid=$(lookup "$target" "$pot_ref")
+    decision=$(prepare_target "$target_oid")
+
+    if [[ $decision == generate ]]
+    then
+      source_oid=$(clone_branch "$BRANCH" "$upstream" git)
+      write_record "$source_oid"
+      decision=$(tree_decision)
+    fi
+
+    case "$decision" in
+      generate)
+        mv git pot-changes footprint.remote ..
+        report_result no "$source_oid"
+        return ;;
+      hit)
+        if target_current "$target_oid"
+        then
+          report_result skip "$source_oid"
+          return
+        else
+          rc=$?
+          [[ $rc == 1 ]] || return 1
+        fi ;;
+      moved) ;;
+      *) return 1 ;;
+    esac
+    rm -rf git pot-changes footprint.remote footprint.last
+  done
+  echo "Unable to obtain a stable snapshot of $pot_ref" >&2
   return 1
 }
 
-# Retry a moving target from a fresh snapshot, before any commits.
-for attempt in 1 2 3
-do
-  source_oid=$(lookup "$upstream" "$ref")
-  if test -z "$source_oid"
-  then
-    echo "Missing upstream $ref" >&2
-    exit 1
-  fi
-  printf '%s\t%s\n' "$source_oid" "$ref" >footprint.remote
-  target_oid=$(lookup "$target" "$pot_ref")
-  if test -z "$target_oid"
-  then
-    git init --initial-branch "pot/$BRANCH" pot-changes
-    git -C pot-changes remote add origin "$target"
-  else
-    url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$target_oid/.latest-footprint"
-    if ! code=$(curl -sS -o footprint.last -w '%{http_code}' "$url")
-    then
-      sleep "$attempt"
-      continue
-    fi
-    case "$code" in
-      200)
-        if cmp -s footprint.remote footprint.last
-        then
-          skip_if_current
-          continue
-        fi ;;
-      404) ;; # Verify absence in the commit itself.
-      *) echo "HTTP $code reading $url" >&2; sleep "$attempt"; continue ;;
-    esac
-
-    clone_branch "pot/$BRANCH" "$target" pot-changes
-    head=$(git -C pot-changes rev-parse HEAD)
-    if test "$head" != "$target_oid"
-    then
-      rm -rf pot-changes
-      continue
-    fi
-    if cmp -s footprint.remote pot-changes/.latest-footprint
-    then
-      skip_if_current
-      rm -rf pot-changes
-      continue
-    fi
-  fi
-
-  clone_branch "$BRANCH" "$upstream" git
-  source_oid=$(git -C git rev-parse HEAD)
-  printf '%s\t%s\n' "$source_oid" "$ref" >footprint.remote
-  if cmp -s footprint.remote pot-changes/.latest-footprint
-  then
-    skip_if_current
-    rm -rf pot-changes git
-    continue
-  fi
-  printf 'status=no\noid=%s\n' "$source_oid" >>"$GITHUB_OUTPUT"
-  exit 0
-done
-echo "Unable to obtain a stable snapshot of $pot_ref" >&2
-exit 1
+main
