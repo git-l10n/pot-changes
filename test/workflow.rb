@@ -9,8 +9,11 @@ class WorkflowTest < Minitest::Test
   BY_ID = STEPS.to_h { |step| [step.fetch("id"), step] }
   SCRIPTS = {
     "skip-if-redundant" => ".github/scripts/prepare-pot.sh",
+    "prepare-target" => ".github/scripts/prepare-target.sh",
     "install-gettext" => ".github/scripts/install-gettext.sh",
-    "install-git-po-helper" => ".github/scripts/install-git-po-helper.sh"
+    "generate" => ".github/scripts/generate-pot.sh",
+    "install-git-po-helper" => ".github/scripts/install-git-po-helper.sh",
+    "commit" => ".github/scripts/commit-pot.sh"
   }
 
   def setup

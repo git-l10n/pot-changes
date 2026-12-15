@@ -17,6 +17,8 @@ class FootprintTest < WorkflowTest
     assert status.success?, "git not found in PATH"
     @env.update(WORKFLOW.fetch("jobs").fetch("git-pot").fetch("env"))
     @env.update("PUSH_TOKEN" => nil, "LOGIN_NAME" => nil, "GIT_ASKPASS" => nil,
+                "GIT_AUTHOR_NAME" => nil, "GIT_AUTHOR_EMAIL" => nil,
+                "GIT_COMMITTER_NAME" => nil, "GIT_COMMITTER_EMAIL" => nil,
                 "GIT" => git_path.chomp, "GIT_CONFIG_GLOBAL" => "/dev/null",
                 "GIT_ALLOW_PROTOCOL" => "file", "BRANCH" => "master", "GITHUB_REPOSITORY" => "owner/test",
                 "GITHUB_OUTPUT" => "#{@tmp}/output", "GIT_AUTHOR_DATE" => "2020-01-01T00:00:00Z",
@@ -45,7 +47,9 @@ class FootprintTest < WorkflowTest
         fi
       }
       case "$1" in
-        commit) test "$FAULT" != commit || exit 42 ;;
+        commit)
+          [[ -z ${PUSH_TOKEN+x} && -z ${LOGIN_NAME+x} && -z ${GIT_ASKPASS+x} ]] || exit 99
+          test "$FAULT" != commit || exit 42 ;;
         ls-remote)
           case "$4" in
             refs/heads/master) repo=source ;;
@@ -149,6 +153,7 @@ class FootprintTest < WorkflowTest
     dir = Dir.mktmpdir("job", @tmp)
     @env["GITHUB_STEP_SUMMARY"] = "#{dir}/summary"
     results = {}
+    @outputs = {}
     failure = nil
     @log = +""
     BY_ID.each_key do |id|
@@ -186,6 +191,7 @@ class FootprintTest < WorkflowTest
         assert_empty fields unless status.success?
         assert_equal 2, File.readlines(@env["GITHUB_OUTPUT"]).length if status.success?
       end
+      @outputs[id] = fields.dup
       fields["outcome"] = status.success? ? "success" : "failure"
       results[id] = fields
       refute_includes output + @calls + File.read(@env["GITHUB_OUTPUT"]), TOKEN
@@ -245,10 +251,18 @@ class FootprintTest < WorkflowTest
     BASH
     @env.update("LINE" => "1", "MESSAGES" => "one two")
     run_job
+    assert_equal({"initialized" => "true"}, @outputs.fetch("generate"))
+    unchanged = {"ready" => "true", "report" => "** nothing changed in 'po/git.pot' on 2020-01-01 **"}
+    assert_equal unchanged, @outputs.fetch("commit")
+    assert_equal %w[.latest-footprint README.md po/git.pot], git("target", "ls-tree", "-r", "--name-only", REF).lines.map(&:chomp)
+    assert_includes git("target", "show", "#{REF}:README.md"), '# Changes of "po/git.pot" in the master branch'
+    assert_equal "GotGit <gotgit@qq.com>", git("target", "log", "-1", "--format=%an <%ae>", REF)
     check_summary(@b, "Published (initialized)")
     @env["LINE"] = "2"
     git("source", "update-ref", "refs/heads/master", @a)
     run_job
+    assert_empty @outputs.fetch("generate")
+    assert_equal unchanged, @outputs.fetch("commit")
     assert_equal ".latest-footprint", git("target", "diff", "--name-only", "#{REF}^", REF)
     check_summary(@a, "Published (footprint only)")
     refute_includes @calls, "check-po"
@@ -256,6 +270,9 @@ class FootprintTest < WorkflowTest
     git("source", "update-ref", "refs/heads/master", @b)
     run_job
     old = report
+    updated = {"ready" => "true", "check_status" => "0", "path" => "2020-01-01.diff",
+               "report" => "** changes of 'po/git.pot' is reported in 2020-01-01.diff **"}
+    assert_equal updated, @outputs.fetch("commit")
     check_summary(@b, "Published (POT updated)", "Passed", "2020-01-01.diff")
     assert_includes old, "success text"
     refute_includes @log, "::warning::"
@@ -267,6 +284,7 @@ class FootprintTest < WorkflowTest
     check_summary(@a, "Failed", "Uncertain — 结果不确定（check-po 255）")
     assert_equal before, head
     run_job
+    assert_equal updated.merge("check_status" => "255", "uncertain" => "true"), @outputs.fetch("commit")
     check_summary(@a, "Published (POT updated)", "Uncertain — 结果不确定（check-po 255）", "2020-01-01.diff")
     assert report.start_with?(old)
     assert_equal 2, report.scan(/^#################### /).length
