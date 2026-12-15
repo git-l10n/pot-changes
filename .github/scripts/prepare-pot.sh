@@ -22,10 +22,38 @@ network_retry () {
   sleep "$attempt"
 }
 
-# Only for ls-remote and clone. Discard partial output before retrying.
+# $1 is clone or ls-remote, followed by the Git arguments. For clone,
+# the last argument must be a new git or pot-changes directory in $work.
+# Discard partial output before retrying.
 retry_git () {
-  local attempt rc output destination=$1
-  shift
+  local -r operation="$1"
+  local attempt rc output destination=
+  case "$operation" in
+    ls-remote) ;;
+    clone)
+      destination=${!#}
+      case "$destination" in
+        git|pot-changes) ;;
+        *)
+          log "Invalid clone destination: $destination"
+          return 1 ;;
+      esac
+      if [[ -z $work || $PWD != "$work" ]]
+      then
+        log "Refusing clone outside temporary workspace"
+        return 1
+      fi
+      # Only remove partial clones created by this invocation.
+      if [[ -e $destination || -L $destination ]]
+      then
+        log "Clone destination already exists: $destination"
+        return 1
+      fi ;;
+    *)
+      log "Unsupported Git operation: $operation"
+      return 1 ;;
+  esac
+
   for ((attempt=1; attempt<=max_attempts; attempt++))
   do
     if output=$(GIT_HTTP_LOW_SPEED_LIMIT=1024 GIT_HTTP_LOW_SPEED_TIME=60 git "$@" 2>/dev/null)
@@ -35,13 +63,16 @@ retry_git () {
     else
       rc=$?
     fi
-    if [[ -n $destination ]]; then rm -rf -- "$destination" || return 1; fi
+    if [[ $operation == clone && -n $destination ]]
+    then
+      rm -rf -- "$destination" || return 1
+    fi
     if ((rc != 128))
     then
-      if [[ $1 != ls-remote || $rc != 2 ]]; then log "$1 ${!#} failed (Git exit $rc)"; fi
+      if [[ $operation != ls-remote || $rc != 2 ]]; then log "$operation ${!#} failed (Git exit $rc)"; fi
       return "$rc"
     fi
-    network_retry "$attempt" "$1 ${!#}" "Git exit $rc" || return "$rc"
+    network_retry "$attempt" "$operation ${!#}" "Git exit $rc" || return "$rc"
   done
 }
 
@@ -66,7 +97,7 @@ exact_ref_oid () {
 
 lookup_ref () {
   local lines rc
-  if lines=$(retry_git "" ls-remote --exit-code "$1" "$2")
+  if lines=$(retry_git ls-remote --exit-code "$1" "$2")
   then
     exact_ref_oid "$2" <<<"$lines" && return
     echo "Invalid ls-remote response for $2" >&2
@@ -79,7 +110,7 @@ lookup_ref () {
 
 clone_branch () {
   local actual_ref oid
-  retry_git "$3" clone --depth 1 --single-branch --branch "$1" "$2" "$3" >&2 || return 1
+  retry_git clone --depth 1 --single-branch --branch "$1" "$2" "$3" >&2 || return 1
   # A deleted branch can otherwise resolve to a same-named tag.
   actual_ref=$(git -C "$3" symbolic-ref HEAD) || return 1
   [[ $actual_ref == "refs/heads/$1" ]] || return 1
@@ -275,4 +306,4 @@ main () {
   return 1
 }
 
-main
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main; fi

@@ -1,5 +1,63 @@
 require_relative "pot_pipeline"
 
+class RetryGitTest < WorkflowTest
+  def setup
+    super
+    @dir = Dir.mktmpdir("workspace", @tmp)
+    @script = File.expand_path("../#{SCRIPTS.fetch('skip-if-redundant')}", __dir__)
+    # Keep real Git and rm off PATH even if a guard fails.
+    @env.update("PATH" => @tmp, "BRANCH" => "master")
+    stub_command("git", "exit 128")
+    stub_command("rm", "exit 99")
+    stub_command("sleep", ":")
+  end
+
+  def retry_git(*args, outside: false, code: 1)
+    File.write(@env["LOG"], "")
+    command = <<~'BASH'
+      source "$1"
+      work=$PWD
+      if [[ $2 == outside ]]; then cd ..; fi
+      shift 2
+      retry_git "$@"
+    BASH
+    output, status = Open3.capture2e(@env, "/bin/bash", "-c", command, "test", @script,
+                                     outside ? "outside" : "inside", *args, chdir: @dir)
+    @calls = File.read(@env["LOG"])
+    assert_equal code, status.exitstatus, output + @calls
+    output
+  end
+
+  def test_rejects_unsafe_destinations_before_git_or_cleanup
+    ["/", "/home", "/usr", ".", "..", "../git", "", "other"].each do |path|
+      assert_includes retry_git("clone", "remote", path), "Invalid clone destination: #{path}"
+      assert_empty @calls
+    end
+    assert_includes retry_git("clone", "remote", "pot-changes", outside: true),
+                    "Refusing clone outside temporary workspace"
+    assert_empty @calls
+    assert_includes retry_git("fetch", "remote", "git"), "Unsupported Git operation: fetch"
+    assert_empty @calls
+  end
+
+  def test_preserves_existing_destinations
+    Dir.mkdir("#{@dir}/git")
+    File.write("#{@dir}/git/marker", "keep")
+    File.symlink("missing", "#{@dir}/pot-changes")
+    %w[git pot-changes].each do |path|
+      assert_includes retry_git("clone", "remote", path), "Clone destination already exists: #{path}"
+      assert_empty @calls
+    end
+    assert_equal "keep", File.read("#{@dir}/git/marker")
+    assert_equal "missing", File.readlink("#{@dir}/pot-changes")
+  end
+
+  def test_failed_lookup_never_removes_a_directory
+    retry_git("ls-remote", "--exit-code", "remote", "refs/heads/master", code: 128)
+    assert_equal %w[git sleep git sleep git], @calls.lines.map { |line| line.split.first }
+  end
+end
+
 class PreparePotTest < PotPipelineTest
   def test_suffix_matches_do_not_shadow_exact_refs
     git("source", "update-ref", "refs/heads/archive/refs/heads/master", @a)
