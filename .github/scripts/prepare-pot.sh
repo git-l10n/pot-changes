@@ -79,10 +79,29 @@ write_record () {
   printf '%s\t%s\n' "$1" "$ref" >footprint.remote
 }
 
-# Only a missing tree entry is a normal miss. Preserve cmp's status.
+# A missing tree entry is a normal miss, but a missing HTTP 200 body is not.
 record_matches () {
-  if [[ $1 == pot-changes/.latest-footprint && ! -e $1 && ! -L $1 ]]; then return 1; fi
-  cmp -s footprint.remote "$1"
+  local rc
+  if [[ -L $1 ]]
+  then
+    echo "Refusing symbolic link: $1" >&2
+  elif [[ ! -e $1 ]]
+  then
+    if [[ $1 == pot-changes/.latest-footprint ]]; then return 1; fi
+    echo "Missing downloaded footprint: $1" >&2
+  elif [[ ! -f $1 ]]
+  then
+    echo "Not a regular file: $1" >&2
+  elif cmp -s footprint.remote "$1"
+  then
+    return 0
+  else
+    rc=$?
+    if ((rc == 1)); then return 1; fi
+    echo "Failed to compare footprint.remote with $1 (cmp exit $rc)" >&2
+    return "$rc"
+  fi
+  return 2
 }
 
 tree_decision () {

@@ -112,6 +112,9 @@ class FootprintTest < WorkflowTest
       fi
       case "$FAULT" in
         403|404|429|503) echo "$FAULT"; exit ;;
+        missing-body) echo 200; exit ;;
+        linked-body) ln -s footprint.remote footprint.last; echo 200; exit ;;
+        fifo-body) mkfifo footprint.last; echo 200; exit ;;
         timeout) echo 404; exit 28 ;;
       esac
       if [[ $url == */pot/master/* ]]
@@ -452,19 +455,62 @@ class FootprintTest < WorkflowTest
     refute_match(/^git (push|init|clone .* git$)/, @calls)
   end
 
+  def assert_record_failure(fault, diagnostic, clones:)
+    before = head
+    run_job(fault, code: 1)
+    check_summary("-", "Failed")
+    assert_includes @log, diagnostic
+    assert_empty @outputs.fetch("skip-if-redundant")
+    assert_equal 1, @calls.scan(/^curl /).length
+    assert_equal clones, @calls.scan(/^git clone /).length
+    refute_match(/^(sleep |make |git (init|commit|push|clone .* git$))/, @calls)
+    assert_equal before, head
+  end
+
+  def test_invalid_tree_records
+    stub_command("cmp", 'exec /usr/bin/cmp "$@"')
+    path = "#{@tmp}/seed/.latest-footprint"
+    ["../footprint.remote", "missing", nil].each do |link|
+      FileUtils.rm_rf(path)
+      if link
+        File.symlink(link, path)
+      else
+        Dir.mkdir(path)
+        File.write("#{path}/entry", "data")
+      end
+      git("seed", "add", ".latest-footprint")
+      git("seed", "commit", "-m", "Invalid footprint")
+      git("seed", "push", "../target", "master:#{REF}")
+      ["", "404"].each do |fault|
+        reason = link ? "Refusing symbolic link" : "Not a regular file"
+        assert_record_failure(fault, "#{reason}: pot-changes/.latest-footprint", clones: 1)
+        assert_equal fault == "404" ? [] : ["footprint.last"], @calls.scan(/^cmp .* (\S+)$/).flatten
+      end
+    end
+  end
+
+  def test_invalid_downloaded_records
+    run_job
+    stub_command("cmp", "exit 2")
+    {"missing-body" => "Missing downloaded footprint", "linked-body" => "Refusing symbolic link",
+     "fifo-body" => "Not a regular file"}.each do |fault, reason|
+      assert_record_failure(fault, "#{reason}: footprint.last", clones: 0)
+      refute_match(/^cmp /, @calls)
+    end
+  end
+
   def test_comparison_status
     run_job
-    before = head
     stub_command("cmp", 'exit "$CMP_RC"')
     @env["CMP_RC"] = "0"
     run_job(skip: true)
     refute_match(/^git clone /, @calls)
     @env["CMP_RC"] = "2"
     ["", "404"].each do |fault|
-      run_job(fault, code: 1)
+      path = fault == "404" ? "pot-changes/.latest-footprint" : "footprint.last"
+      assert_record_failure(fault, "Failed to compare footprint.remote with #{path} (cmp exit 2)",
+                            clones: fault == "404" ? 1 : 0)
       assert_equal 1, @calls.scan(/^cmp /).length
-      refute_match(/^git (push|init|clone .* git$)/, @calls)
-      assert_equal before, head
     end
     @env["CMP_RC"] = "1"
     git("source", "update-ref", "refs/heads/master", @a)
