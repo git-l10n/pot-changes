@@ -1,0 +1,41 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - '**'
+      - '!pot/**'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y gettext ruby ruby-minitest shellcheck
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The first parent of a PR merge commit is the base branch tip.
+      - name: Check committed whitespace
+        run: git diff --check HEAD^ HEAD
+
+      - name: Lint and run regression tests
+        run: make check
