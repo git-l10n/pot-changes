@@ -1,10 +1,24 @@
 require_relative "workflow"
 
 class WorkflowStructureTest < WorkflowTest
+  def test_display_names_and_step_order
+    assert_equal 'Update pot/${{ matrix.branch }}', WORKFLOW.dig("jobs", "git-pot", "name")
+    names = {
+      "checkout" => "Check out workflow scripts",
+      "skip-if-redundant" => "Check upstream commit and prepare repositories",
+      "prepare-target" => "Initialize target branch",
+      "install-gettext" => "Install gettext",
+      "generate" => "Generate po/git.pot",
+      "install-git-po-helper" => "Install git-po-helper",
+      "commit" => "Check POT changes and commit report",
+      "publish" => 'Push changes to pot/${{ matrix.branch }}',
+      "summary" => "Summarize publication results"
+    }
+    assert_equal names.keys, STEPS.map { |step| step.fetch("id") }
+    assert_equal names, BY_ID.transform_values { |step| step.fetch("name") }
+  end
+
   def test_steps
-    ids = %w[checkout skip-if-redundant prepare-target install-gettext generate
-             install-git-po-helper commit publish summary]
-    assert_equal ids, STEPS.map { |step| step.fetch("id") }
     assert_equal "bash", WORKFLOW.dig("defaults", "run", "shell")
     refute_match(/setup-go|go install/, STEPS.to_s)
     BY_ID.each do |id, step|

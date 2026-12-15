@@ -31,6 +31,7 @@ defaults:
 
 jobs:
   git-pot:
+    name: Update pot/${{ matrix.branch }}
     # All triggers publish to the same pot/<branch>.
     concurrency:
       group: ${{ github.workflow }}-${{ matrix.branch }}
@@ -47,6 +48,7 @@ jobs:
       AUTHOR_NAME: GotGit
       AUTHOR_EMAIL: gotgit@qq.com
     steps:
+      # Phase 1: Check upstream and prepare repositories
       - name: Check out workflow scripts
         id: checkout
         uses: actions/checkout@v6
@@ -56,32 +58,41 @@ jobs:
           persist-credentials: false
           sparse-checkout: /.github/scripts/
           sparse-checkout-cone-mode: false
-      - name: skip if the commit was already tested
+
+      - name: Check upstream commit and prepare repositories
         id: skip-if-redundant
         run: bash .github/scripts/prepare-pot.sh
-      - name: prepare pot/${{ matrix.branch }} branch of current repository
+
+      - name: Initialize target branch
         id: prepare-target
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: bash .github/scripts/prepare-target.sh
+
+      # Phase 2: Generate the POT file
       - name: Install gettext
         id: install-gettext
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: bash .github/scripts/install-gettext.sh
-      - name: generate po/git.pot
+
+      - name: Generate po/git.pot
         id: generate
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: bash .github/scripts/generate-pot.sh
+
+      # Phase 3: Check and publish changes
       - name: Install git-po-helper
         id: install-git-po-helper
         if: steps.skip-if-redundant.outputs.status != 'skip'
         env:
           GIT_PO_HELPER_VERSION: ${{ vars.GIT_PO_HELPER_VERSION }}
         run: bash .github/scripts/install-git-po-helper.sh
-      - name: commit changes and report
+
+      - name: Check POT changes and commit report
         id: commit
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: bash .github/scripts/commit-pot.sh
-      - name: push changes
+
+      - name: Push changes to pot/${{ matrix.branch }}
         id: publish
         if: steps.commit.outputs.ready == 'true'
         env:
@@ -89,7 +100,9 @@ jobs:
           PUSH_TOKEN: ${{ secrets.PUSH_TOKEN }}
           report_msg: ${{ steps.commit.outputs.report }}
         run: bash .github/scripts/publish-pot.sh
-      - name: Summarize branch
+
+      # Phase 4: Report the result
+      - name: Summarize publication results
         id: summary
         if: always()
         env:
