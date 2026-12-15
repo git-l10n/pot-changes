@@ -1,6 +1,25 @@
 require_relative "pot_pipeline"
 
 class PreparePotTest < PotPipelineTest
+  def test_suffix_matches_do_not_shadow_exact_refs
+    git("source", "update-ref", "refs/heads/archive/refs/heads/master", @a)
+    archive = "refs/heads/archive/#{REF}"
+    git("seed", "push", "../target", "master:#{archive}")
+    run_job
+    check_tree(@b, "B")
+    assert_includes @calls, "git init"
+    first = head
+    run_job(skip: true)
+    refute_match(/^git clone /, @calls)
+    assert_equal first, head
+    assert_equal @b, git("target", "rev-parse", archive)
+
+    git("source", "update-ref", "-d", "refs/heads/master")
+    run_job(code: 1)
+    assert_includes @prepare_log, "Missing upstream refs/heads/master"
+    assert_equal 1, @calls.scan(/^git ls-remote /).length
+  end
+
   def test_first_snapshot_handoff
     dir = new_workspace
     fields = run_script("skip-if-redundant", dir)
@@ -225,7 +244,7 @@ class PreparePotTest < PotPipelineTest
     before = head
     old_report = report
     git("source", "update-ref", "refs/heads/master", @a)
-    %w[short wrong timeout 403 429 503 source-clone].each do |fault|
+    %w[short wrong duplicate malformed timeout 403 429 503 source-clone].each do |fault|
       run_job(fault, code: 1)
       check_summary("-", "Failed")
       refute_match(/^git (init|push) /, @calls)
@@ -233,7 +252,10 @@ class PreparePotTest < PotPipelineTest
       assert_equal 1, @calls.scan(/^git ls-remote .*pot\/master/).length
       assert_equal 3, @calls.scan(/^curl /).length if %w[timeout 429 503].include?(fault)
       assert_equal 1, @calls.scan(/^curl /).length if fault == "403"
-      assert_equal 0, @calls.scan(/^curl /).length if %w[short wrong].include?(fault)
+      if %w[short wrong duplicate malformed].include?(fault)
+        assert_includes @prepare_log, "Invalid ls-remote response for #{REF}"
+        refute_match(/^curl /, @calls)
+      end
       assert_equal 3, @calls.scan(/^git clone .* git$/).length if fault == "source-clone"
       assert_equal (%w[timeout 429 503 source-clone].include?(fault) ? 2 : 0), @calls.scan(/^sleep /).length
       assert_equal before, head

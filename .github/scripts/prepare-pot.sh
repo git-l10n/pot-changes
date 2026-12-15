@@ -45,17 +45,30 @@ retry_git () {
   done
 }
 
-# Map ls-remote's no-match status to an empty OID only here.
-lookup_ref () {
-  local line oid rc
-  if line=$(retry_git "" ls-remote --exit-code "$1" "$2")
-  then
+# ls-remote also matches at slash boundaries. A suffix alone is a miss.
+exact_ref_oid () {
+  local line oid name found=
+  while IFS= read -r line
+  do
     oid=${line%%$'\t'*}
-    if [[ $oid =~ ^[0-9a-f]{40}$ && $line == "$oid"$'\t'"$2" ]]
+    name=${line#*$'\t'}
+    [[ $oid =~ ^[0-9a-f]{40}$ ]] || return 1
+    if [[ $name == "$1" ]]
     then
-      echo "$oid"
-      return
+      [[ -z $found ]] || return 1
+      found=$oid
+    else
+      [[ $name == refs/*/"$1" ]] && git check-ref-format "$name" || return 1
     fi
+  done
+  printf '%s' "$found"
+}
+
+lookup_ref () {
+  local lines rc
+  if lines=$(retry_git "" ls-remote --exit-code "$1" "$2")
+  then
+    exact_ref_oid "$2" <<<"$lines" && return
     echo "Invalid ls-remote response for $2" >&2
     return 1
   else

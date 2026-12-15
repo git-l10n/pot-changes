@@ -32,6 +32,8 @@ module PotStubs
               network) fail_git network ls-remote ;;
               short) printf 'abcd\t%s\n' "$4"; exit ;;
               wrong) printf '%s\trefs/heads/other\n' "$A"; exit ;;
+              duplicate) printf '%s\t%s\n' "$A" "$4" "$A" "$4"; exit ;;
+              malformed) printf '%s\t%s\n' "$A" "$4" abcd "refs/heads/archive/$4"; exit ;;
             esac
           fi
           exec "$GIT" ls-remote "$2" "file://$RUNNER_TEMP/$repo" "$4" ;;
