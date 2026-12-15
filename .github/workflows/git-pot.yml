@@ -27,6 +27,10 @@ on:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   git-pot:
     # All triggers publish to the same pot/<branch>.
@@ -41,13 +45,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      BRANCH: ${{ matrix.branch }}
       AUTHOR_NAME: GotGit
       AUTHOR_EMAIL: gotgit@qq.com
     steps:
       - name: skip if the commit was already tested
         id: skip-if-redundant
-        env:
-          BRANCH: ${{ matrix.branch }}
         run: |
           upstream=https://github.com/git/git.git
           target="https://github.com/$GITHUB_REPOSITORY"
@@ -169,21 +172,23 @@ jobs:
       - name: prepare pot/${{ matrix.branch }} branch of current repository
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: |
-          cd pot-changes &&
-          git config user.name "${{ env.AUTHOR_NAME }}" &&
-          git config user.email "${{ env.AUTHOR_EMAIL }}" &&
-          mkdir -p po &&
+          cd pot-changes
+          git config user.name "$AUTHOR_NAME"
+          git config user.email "$AUTHOR_EMAIL"
+          mkdir -p po
           if test ! -f README.md
           then
-            echo "[![Build status](https://github.com/${{ github.repository }}/actions/workflows/git-pot.yml/badge.svg)](https://github.com/${{ github.repository }}/actions/workflows/git-pot.yml)" >README.md &&
-            echo >>README.md &&
-            echo "# Changes of \"po/git.pot\" in the ${{ matrix.branch }} branch" >>README.md &&
-            echo >>README.md &&
-            echo "This branch will be updated regularly by a robot. See:" >>README.md &&
-            echo >>README.md &&
-            echo " - \`po/git.pot\`: generated from the corresponding branch of the git.git repository." >>README.md &&
-            echo " - \`<YYYY-mm-dd>.diff\`: changes of \"po/git.pot\" since last update." >>README.md &&
-            git add README.md &&
+            {
+              echo "[![Build status](https://github.com/$GITHUB_REPOSITORY/actions/workflows/git-pot.yml/badge.svg)](https://github.com/$GITHUB_REPOSITORY/actions/workflows/git-pot.yml)"
+              echo
+              echo "# Changes of \"po/git.pot\" in the $BRANCH branch"
+              echo
+              echo "This branch will be updated regularly by a robot. See:"
+              echo
+              echo " - \`po/git.pot\`: generated from the corresponding branch of the git.git repository."
+              echo " - \`<YYYY-mm-dd>.diff\`: changes of \"po/git.pot\" since last update."
+            } >README.md
+            git add README.md
             git commit -m "doc: add README"
           fi
       - name: Install gettext
@@ -235,11 +240,12 @@ jobs:
       - name: generate po/git.pot
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: |
-          make -C git pot &&
+          make -C git pot
+          [[ -f git/po/git.pot && -r git/po/git.pot && -s git/po/git.pot ]]
           if test ! -f pot-changes/po/git.pot; then
-            cp git/po/git.pot pot-changes/po/git.pot &&
-            cd pot-changes &&
-            git add po/git.pot &&
+            cp git/po/git.pot pot-changes/po/git.pot
+            cd pot-changes
+            git add po/git.pot
             git commit -m "Initialize po/git.pot"
           fi
       - name: Install git-po-helper
@@ -286,46 +292,98 @@ jobs:
         id: commit
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: |
-          report_msg="" &&
-          cd pot-changes &&
-          mv ../footprint.remote .latest-footprint &&
-          mkdir -p po/ &&
-          if test -f po/git.pot
+          cd pot-changes
+          mv ../footprint.remote .latest-footprint
+          git add .latest-footprint
+          normalize () {
+            msgcat --no-location --no-wrap "$1" | sed '1,/^$/d'
+          }
+          normalize po/git.pot >po/git.pot.old
+          normalize ../git/po/git.pot >po/git.pot.new
+          date=$(date "+%Y-%m-%d")
+          if diff -q po/git.pot.old po/git.pot.new
           then
-            msgcat --no-location --no-wrap po/git.pot |
-              sed -e '1,/^$/d' >po/git.pot.old
-          else
-              touch po/git.pot.old
-          fi &&
-          cp ../git/po/git.pot po/git.pot &&
-          msgcat --no-location --no-wrap po/git.pot |
-            sed -e '1,/^$/d' >po/git.pot.new &&
-          date=$(date "+%Y-%m-%d") &&
-          diff=${date}.diff &&
-          if ! diff -q po/git.pot.old po/git.pot.new
-          then
-            printf "\n\n#################### %s ####################\n\n" "$(date -R)" >>"$diff"
-            ( diff -u po/git.pot.old po/git.pot.new >>"$diff" || true ) &&
-            ( cd ../git && git-po-helper check-po po/git.pot 2>&1 || true ) >check-pot.txt &&
-            if test -s check-pot.txt
-            then
-               printf -- "\n\n-------------------- git-po-helper check-po po/git.pot --------------------\n\n" >>"$diff" &&
-               cat check-pot.txt >>"$diff"
-            fi &&
-            git add po/git.pot "$diff" .latest-footprint &&
-            git commit -m "l10n: ${{ matrix.branch }}: changes of git.pot in $diff" &&
-            report_msg="** changes of 'po/git.pot' is reported in $diff **"
-          else
-            echo >&2 "** po/git.pot is not changed **"
-            git add .latest-footprint &&
-            git commit -m "no l10n changes on $date" &&
+            message="no l10n changes on $date"
             report_msg="** nothing changed in 'po/git.pot' on $date **"
-          fi &&
+          else
+            rc=$?
+            if test "$rc" != 1
+            then
+              exit "$rc"
+            fi
+            diff="$date.diff"
+            timestamp=$(date -R)
+            printf "\n\n#################### %s ####################\n\n" "$timestamp" >>"$diff"
+            rc=0
+            { diff -u po/git.pot.old po/git.pot.new || rc=$?; } >>"$diff"
+            if test "$rc" != 1
+            then
+              echo "Unexpected unified diff status: $rc" >&2
+              exit 1
+            fi
+
+            cd ../git
+            git-po-helper version
+            config=
+            for file in Documentation/config/*.{txt,adoc}
+            do
+              if [[ -f "$file" && -r "$file" ]]
+              then
+                config=$file
+                break
+              fi
+            done
+            if test -z "$config"
+            then
+              echo "Missing readable Documentation/config files" >&2
+              exit 1
+            fi
+
+            # Check the writer separately, even if the helper ignores I/O errors.
+            diagnostics=$(mktemp "$RUNNER_TEMP/check-pot.XXXXXXXX")
+            set +e
+            git-po-helper check-po po/git.pot 2>&1 | cat >"$diagnostics"
+            statuses=("${PIPESTATUS[@]}")
+            set -e
+            rc=${statuses[0]}
+            echo "check-po exited with $rc"
+            echo "check_status=$rc" >>"$GITHUB_OUTPUT"
+            test "${statuses[1]}" = 0
+            cd ../pot-changes
+            case "$rc" in
+              0) ;;
+              255)
+                LC_ALL=C grep '[^[:space:]]' "$diagnostics" >/dev/null
+                echo "::warning::结果不确定（check-po 255）"
+                printf '\n结果不确定（check-po 255）\n' >>"$diff" ;;
+              *)
+                # Escape both Actions command prefixes (:: and ##[).
+                LC_ALL=C sed 's/:/%3A/g; s/#/%23/g' "$diagnostics" >&2
+                exit "$rc" ;;
+            esac
+            test -r "$diagnostics"
+            if test -s "$diagnostics"
+            then
+              printf "\n\n-------------------- git-po-helper check-po po/git.pot --------------------\n\n" >>"$diff"
+              cat "$diagnostics" >>"$diff"
+            fi
+            cp ../git/po/git.pot po/git.pot
+            git add po/git.pot "$diff"
+            message="l10n: $BRANCH: changes of git.pot in $diff"
+            report_msg="** changes of 'po/git.pot' is reported in $diff **"
+          fi
+          if git diff --cached --quiet
+          then
+            echo "Nothing staged"
+            exit 0
+          else
+            test "$?" = 1
+          fi
+          git commit -m "$message"
           printf 'report=%s\nready=true\n' "$report_msg" >>"$GITHUB_OUTPUT"
       - name: push changes
         if: steps.commit.outputs.ready == 'true'
         env:
-          BRANCH: ${{ matrix.branch }}
           LOGIN_NAME: togtig
           PUSH_TOKEN: ${{ secrets.PUSH_TOKEN }}
           report_msg: ${{ steps.commit.outputs.report }}

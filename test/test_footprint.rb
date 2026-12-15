@@ -15,6 +15,7 @@ class FootprintTest < WorkflowTest
     # Resolve the real Git before adding the stub. command is a shell builtin.
     git_path, status = Open3.capture2("sh", "-c", "command -v git")
     assert status.success?, "git not found in PATH"
+    @env.update(WORKFLOW.fetch("jobs").fetch("git-pot").fetch("env"))
     @env.update("PUSH_TOKEN" => nil, "LOGIN_NAME" => nil, "GIT_ASKPASS" => nil,
                 "GIT" => git_path.chomp, "GIT_CONFIG_GLOBAL" => "/dev/null",
                 "GIT_ALLOW_PROTOCOL" => "file", "BRANCH" => "master", "GITHUB_REPOSITORY" => "owner/test",
@@ -35,6 +36,7 @@ class FootprintTest < WorkflowTest
     stub_command("sleep", ":")
     stub_command("git", <<~'BASH')
       case "$1" in
+        commit) test "$FAULT" != commit || exit 42 ;;
         ls-remote)
           case "$4" in
             refs/heads/master) repo=source ;;
@@ -105,12 +107,25 @@ class FootprintTest < WorkflowTest
       echo 200
     BASH
     stub_command("make", <<~'BASH')
-      mkdir -p git/po
+      mkdir -p git/po git/Documentation/config
+      if test "$FAULT" != docs; then touch git/Documentation/config/example.adoc; fi
+      if test "$FAULT" = input; then exit 0; fi
       printf 'header\n\n' >git/po/git.pot
       cat git/message >>git/po/git.pot
     BASH
-    stub_command("msgcat", 'cat "${!#}"')
-    stub_command("git-po-helper", ":")
+    stub_command("msgcat", 'test "$FAULT" != msgcat || exit 3; cat "${!#}"')
+    stub_command("git-po-helper", <<~'BASH')
+      if test "$1" = version
+      then
+        echo "helper version"
+        test "$FAULT" != version || exit 255
+        exit 0
+      fi
+      test "$*" = 'check-po po/git.pot'
+      printf '%s' "$DIAGNOSTIC" >&2
+      if test "$FAULT" = signal; then kill -TERM $$; fi
+      exit "${CHECK_RC:-0}"
+    BASH
     stub_command("date", 'echo 2020-01-01')
   end
 
@@ -119,6 +134,7 @@ class FootprintTest < WorkflowTest
     File.write(@env["LOG"], "")
     File.write(@env["GITHUB_OUTPUT"], "")
     dir = Dir.mktmpdir("job", @tmp)
+    @log = +""
     STEPS.each do |step|
       outputs = File.read(@env["GITHUB_OUTPUT"]).lines.map { |line| line.chomp.split("=", 2) }.to_h
       env = @env
@@ -132,9 +148,10 @@ class FootprintTest < WorkflowTest
         next
       end
       next if step["name"].start_with?("Install ")
-      script = step.fetch("run").gsub('${{ matrix.branch }}', "master").gsub(/\$\{\{ .*? \}\}/, "test")
+      script = step.fetch("run")
       script = script.sub(/git push .*/, 'exit 97') if fault == "interrupt"
       output, status = Open3.capture2e(env, "bash", "-eo", "pipefail", "-c", script, chdir: dir)
+      @log << output
       @calls = File.read(@env["LOG"])
       refute_includes output + @calls + File.read(@env["GITHUB_OUTPUT"]), TOKEN
       assert_empty Dir["#{@tmp}/askpass.*"]
@@ -163,6 +180,87 @@ class FootprintTest < WorkflowTest
     assert_equal 1, WORKFLOW.to_s.scan(/secrets\./).length
     refute_match(/GITHUB_ENV|secrets\./, push.fetch("run"))
     refute_match(/PUSH_TOKEN|LOGIN_NAME|github\.token/, [WORKFLOW["env"], job["env"], STEPS - [push]].to_s)
+  end
+
+  def test_shell_inputs
+    assert_equal "bash", WORKFLOW.dig("defaults", "run", "shell")
+    assert_equal '${{ matrix.branch }}', WORKFLOW.dig("jobs", "git-pot", "env", "BRANCH")
+    STEPS.each { |step| refute_includes step.fetch("run"), '${{' }
+  end
+
+  def test_normalization_and_append
+    # Use GNU msgcat if available, otherwise simulate removal of locations.
+    if system("msgcat", "--version", out: File::NULL)
+      File.unlink("#{@tmp}/msgcat")
+    else
+      stub_command("msgcat", %q{sed '/^#:/d' "${!#}"})
+    end
+    stub_command("make", <<~'BASH')
+      mkdir -p git/po git/Documentation/config
+      touch git/Documentation/config/example.txt
+      {
+        printf 'msgid ""\nmsgstr "Project-Id-Version: Git %s\\n"\n' "$LINE"
+        for msg in $MESSAGES
+        do
+          printf '\n#: test.c:%s\nmsgid "%s"\nmsgstr ""\n' "$LINE" "$msg"
+        done
+      } >git/po/git.pot
+    BASH
+    @env.update("LINE" => "1", "MESSAGES" => "one two")
+    run_job
+    @env["LINE"] = "2"
+    git("source", "update-ref", "refs/heads/master", @a)
+    run_job
+    assert_equal ".latest-footprint", git("target", "diff", "--name-only", "#{REF}^", REF)
+    refute_includes @calls, "check-po"
+    @env.update("MESSAGES" => "two one", "DIAGNOSTIC" => "success text")
+    git("source", "update-ref", "refs/heads/master", @b)
+    run_job
+    old = report
+    assert_includes old, "success text"
+    refute_includes @log, "::warning::"
+    @env.update("MESSAGES" => "two three", "CHECK_RC" => "255",
+                "DIAGNOSTIC" => "first\n::error::$(exit 1)\n  last")
+    git("source", "update-ref", "refs/heads/master", @a)
+    run_job
+    assert report.start_with?(old)
+    assert_equal 2, report.scan(/^#################### /).length
+    assert_includes report, '+msgid "three"'
+    assert_includes report, @env["DIAGNOSTIC"]
+    assert_includes report, "结果不确定（check-po 255）"
+    assert_includes @log, "::warning::结果不确定（check-po 255）"
+    refute_includes @log, "::error::"
+    assert_match(/git-po-helper version.*git-po-helper check-po.*git commit.*git push/m, @calls)
+  end
+
+  def test_blocked_reports
+    stub_command("cat", <<~'BASH')
+      # Simulate a late write failure without sending SIGPIPE to the helper.
+      if test "$FAULT" = writer && test "$#" = 0; then
+        /bin/cat >/dev/null
+        exit 11
+      fi
+      exec /bin/cat "$@"
+    BASH
+    stub_command("diff", <<~'BASH')
+      if test "$FAULT" = "$1"; then exit 2; fi
+      exec /usr/bin/diff "$@"
+    BASH
+    run_job
+    before = head
+    git("source", "update-ref", "refs/heads/master", @a)
+    {"-q" => 2, "-u" => 1, "msgcat" => 3, "commit" => 42, "input" => 1,
+     "docs" => 1, "version" => 255, "signal" => 143, "126" => 126,
+     "127" => 127, "9" => 9, "empty" => 1, "spaces" => 1, "writer" => 1}.each do |fault, code|
+      @env["CHECK_RC"] = fault.match?(/^\d+$/) ? fault : "255"
+      @env["DIAGNOSTIC"] = {"empty" => "", "spaces" => " \n\t"}.fetch(fault, "::error::failed\n##[error]bad")
+      run_job(fault, code: code)
+      assert_includes @log, "%3A%3Aerror%3A%3Afailed\n%23%23[error]bad" if fault == "9"
+      refute_includes @calls, "git push "
+      refute_includes File.read(@env["GITHUB_OUTPUT"]), "ready=true"
+      refute_includes @calls, "check-po" if %w[-q -u msgcat input docs version].include?(fault)
+      assert_equal before, head
+    end
   end
 
   def head
@@ -204,6 +302,10 @@ class FootprintTest < WorkflowTest
     check_tree(@b, "B")
     before = head
     old_report = report
+    assert_includes @calls, "git-po-helper check-po po/git.pot"
+    refute_includes old_report, "git-po-helper check-po"
+    refute_includes old_report, "结果不确定"
+    refute_includes @log, "::warning::"
     git("source", "update-ref", "refs/heads/master", @a)
     run_job
     assert_equal ["https://raw.githubusercontent.com/owner/test/#{before}/.latest-footprint"],
