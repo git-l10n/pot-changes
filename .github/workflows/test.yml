@@ -30,6 +30,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y gettext ruby ruby-minitest shellcheck
+          python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/ruff" ruff==0.8.2
+          echo "$RUNNER_TEMP/ruff/bin" >> "$GITHUB_PATH"
           GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 

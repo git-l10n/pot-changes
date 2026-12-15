@@ -1,4 +1,5 @@
 RUBY ?= ruby
+RUFF ?= ruff
 
 .DEFAULT_GOAL := help
 .PHONY: help check lint test
@@ -9,12 +10,14 @@ help: ## Show available targets (default)
 
 check: lint test ## Run lint and all tests
 
-lint: ## Check workflows, Git whitespace, Bash scripts and Ruby syntax
+lint: ## Check workflows, whitespace, Bash, Python lint and formatting, and Ruby syntax
 	actionlint
 	git diff --check
 	git diff --cached --check
 	@for file in .github/scripts/*.sh; do bash -n "$$file" || exit 1; done
 	shellcheck .github/scripts/*.sh
+	$(RUFF) check --isolated --no-cache --target-version py37 --select E,F,I,B,UP .github/scripts/*.py
+	$(RUFF) format --isolated --no-cache --target-version py37 --check .github/scripts/*.py
 	@for file in test/*.rb; do \
 		echo "Checking $$file"; \
 		$(RUBY) -c "$$file" || exit 1; \

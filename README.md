@@ -86,10 +86,13 @@ full PR diff. It has read-only access and does not publish POT files.
 
 Run `make` or `make help` to list the available targets.
 Run `make check` from the repository root with Make, Git,
-Bash, Python 3.7+, Ruby with Minitest, actionlint and ShellCheck installed.
+Bash, Python 3.7+, Ruby with Minitest, actionlint, ShellCheck and Ruff installed.
+CI uses Ruff 0.8.2. To use the same version locally, run
+`pipx install ruff==0.8.2` or set `RUFF` to the path of an existing binary.
+Ruff checks Python code and formatting without rewriting files or caching results.
 
 ```sh
-make lint                       # Workflows, whitespace, Ruby syntax, bash -n and ShellCheck
+make lint                       # Workflows, whitespace, Bash, ShellCheck, Ruff and Ruby syntax
 make test                       # All Minitest suites
 ruby test/test_prepare_pot.rb   # Snapshot selection, retries and footprint checks
 ruby test/test_pipeline.rb      # Cross-step scenarios
