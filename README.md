@@ -50,8 +50,16 @@ check exits block publication.
 
 ### Local checks
 
-With Git, Ruby (Minitest) and actionlint installed, run from the repository root.
+Run `make` or `make help` to list the available targets.
+Run `make check` from the repository root with Make, Git,
+Bash, Ruby with Minitest, and actionlint installed. Install ShellCheck
+to let actionlint check the workflow's embedded shell scripts as well.
 
 ```sh
-actionlint && git diff --check && ruby -e 'Dir["test/test_*.rb"].sort.each { |file| require_relative file }'
+make lint                       # Workflow, staged and unstaged whitespace, Ruby syntax
+make test                       # All Minitest suites
+ruby test/test_footprint.rb     # One suite
 ```
+
+The tests use temporary local repositories and stub external services.
+They require no GitHub credentials.
