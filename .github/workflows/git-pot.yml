@@ -88,29 +88,12 @@ jobs:
           LOGIN_NAME: togtig
           PUSH_TOKEN: ${{ secrets.PUSH_TOKEN }}
           report_msg: ${{ steps.commit.outputs.report }}
-        run: |
-          set +x
-          : "${PUSH_TOKEN:?Missing PUSH_TOKEN}"
-          cd pot-changes
-          askpass=$(mktemp "$RUNNER_TEMP/askpass.XXXXXXXX")
-          trap 'rm -f "$askpass"' EXIT
-          cat >"$askpass" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            "Username for 'https://github.com': "*) printf '%s\n' "$LOGIN_NAME" ;;
-            "Password for 'https://$LOGIN_NAME@github.com': "*) printf '%s\n' "$PUSH_TOKEN" ;;
-            *) exit 1 ;;
-          esac
-          EOF
-          chmod 700 "$askpass"
-          LC_ALL=C GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 \
-            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='' \
-            git push "https://github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/pot/$BRANCH" &&
-          printf >&2 "\n%s\n" "$report_msg"
+        run: bash .github/scripts/publish-pot.sh
       - name: Summarize branch
         id: summary
         if: always()
         env:
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
           SOURCE_OID: ${{ steps.skip-if-redundant.outputs.oid }}
           STATUS: ${{ steps.skip-if-redundant.outputs.status }}
           INITIALIZED: ${{ steps.generate.outputs.initialized }}
@@ -119,36 +102,29 @@ jobs:
           REPORT_PATH: ${{ steps.commit.outputs.path }}
           PUSH_RESULT: ${{ steps.publish.outcome }}
         run: |
+          script=.github/scripts/summary.sh
+          if [[ "$CHECKOUT_RESULT" != success ]]
+          then
+            reason="Checkout did not succeed (${CHECKOUT_RESULT:--})"
+            rc=0
+          elif [[ -f "$script" && -r "$script" ]]
+          then
+            exec bash "$script"
+          else
+            reason="Missing or unreadable $script"
+            rc=1
+          fi
+
           publication=Failed
           report=-
-          if test "$STATUS" = skip
+          if [[ "$PUSH_RESULT" = success ]]
+          then
+            publication=Published
+            report=${REPORT_PATH:--}
+          elif [[ "$STATUS" = skip ]]
           then
             publication=Skipped
-          elif test "$PUSH_RESULT" = success
-          then
-            if test "$INITIALIZED" = true
-            then
-              publication="Published (initialized)"
-            elif test -n "$REPORT_PATH"
-            then
-              publication="Published (POT updated)"
-              report=$REPORT_PATH
-            else
-              publication="Published (footprint only)"
-            fi
           fi
-          case "$CHECK_RC" in
-            '') check="Not checked" ;;
-            0) check=Passed ;;
-            *) check="Failed ($CHECK_RC)" ;;
-          esac
-          if test "$UNCERTAIN" = true
-          then
-            check="Uncertain — 结果不确定（check-po 255）"
-          fi
-          {
-            echo '| Branch | Source OID | Publication | check-po | Report |'
-            echo '| --- | --- | --- | --- | --- |'
-            printf '| pot/%s | %s | %s | %s | %s |\n' \
-              "$BRANCH" "${SOURCE_OID:--}" "$publication" "$check" "$report"
-          } >>"$GITHUB_STEP_SUMMARY"
+          printf 'pot/%s (%s) — %s. Report: %s. Summary unavailable: %s\n' \
+            "$BRANCH" "${SOURCE_OID:--}" "$publication" "$report" "$reason" >>"$GITHUB_STEP_SUMMARY"
+          exit "$rc"

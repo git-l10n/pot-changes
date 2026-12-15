@@ -13,7 +13,9 @@ class WorkflowTest < Minitest::Test
     "install-gettext" => ".github/scripts/install-gettext.sh",
     "generate" => ".github/scripts/generate-pot.sh",
     "install-git-po-helper" => ".github/scripts/install-git-po-helper.sh",
-    "commit" => ".github/scripts/commit-pot.sh"
+    "commit" => ".github/scripts/commit-pot.sh",
+    "publish" => ".github/scripts/publish-pot.sh",
+    "summary" => ".github/scripts/summary.sh"
   }
 
   def setup
@@ -58,15 +60,21 @@ class WorkflowTest < Minitest::Test
     Open3.capture2e(env, *command, chdir: @tmp)
   end
 
-  def run_workflow_step(id, dir: @tmp, env: @env, results: {})
+  def step_inputs(id, results)
     step = BY_ID.fetch(id)
     inputs = step.fetch("env", {}).reject { |_, value| value.start_with?('${{ vars.', '${{ secrets.') }
     inputs.transform_values! do |value|
       match = value.match(/\A\$\{\{ steps\.([\w-]+)\.(?:outputs\.)?(\w+) \}\}\z/)
       match ? results.dig(*match.captures) || "" : value
     end
-    # Only steps still awaiting extraction run inline.
-    args = SCRIPTS.key?(id) ? [SCRIPTS.fetch(id)] : ["-eo", "pipefail", "-c", step.fetch("run")]
-    Open3.capture2e(env.merge(inputs), "bash", *args, chdir: dir)
+  end
+
+  def run_workflow_step(id, dir: @tmp, env: @env, results: {})
+    Open3.capture2e(env.merge(step_inputs(id, results)), "bash", SCRIPTS.fetch(id), chdir: dir)
+  end
+
+  def dispatch_summary(dir, results)
+    env = @env.merge(step_inputs("summary", results))
+    Open3.capture2e(env, "bash", "-eo", "pipefail", "-c", BY_ID.fetch("summary").fetch("run"), chdir: dir)
   end
 end

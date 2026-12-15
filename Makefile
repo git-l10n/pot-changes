@@ -9,10 +9,12 @@ help: ## Show available targets (default)
 
 check: lint test ## Run lint and all tests
 
-lint: ## Check workflows, Git whitespace and Ruby syntax
+lint: ## Check workflows, Git whitespace, Bash scripts and Ruby syntax
 	actionlint
 	git diff --check
 	git diff --cached --check
+	@for file in .github/scripts/*.sh; do bash -n "$$file" || exit 1; done
+	shellcheck .github/scripts/*.sh
 	@for file in test/*.rb; do \
 		echo "Checking $$file"; \
 		$(RUBY) -c "$$file" || exit 1; \

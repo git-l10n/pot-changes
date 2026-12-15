@@ -160,11 +160,13 @@ class FootprintTest < WorkflowTest
       env = @env
       case id
       when "checkout"
+        results[id] = {"outcome" => fault == "checkout" ? "failure" : "success"}
         if fault == "checkout"
           failure = 1
         else
           git(File.basename(dir), "init", "-b", "main")
-          checkout_scripts(dir) unless fault == "missing-script"
+          checkout_scripts(dir)
+          File.unlink("#{dir}/#{SCRIPTS.fetch('skip-if-redundant')}") if fault == "missing-script"
         end
         next
       when "summary"
@@ -181,7 +183,11 @@ class FootprintTest < WorkflowTest
         next if %w[install-gettext install-git-po-helper].include?(id)
       end
       File.write(@env["GITHUB_OUTPUT"], "")
-      output, status = run_workflow_step(id, dir: dir, env: env, results: results)
+      output, status = if id == "summary" && fault == "checkout"
+                         dispatch_summary(dir, results)
+                       else
+                         run_workflow_step(id, dir: dir, env: env, results: results)
+                       end
       @log << output
       @calls = File.read(@env["LOG"])
       fields = File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
@@ -205,6 +211,10 @@ class FootprintTest < WorkflowTest
     assert_equal code, failure || 0, @log + @calls
     @summary = File.readlines(@env["GITHUB_STEP_SUMMARY"]).last.chomp
     refute_includes @summary, TOKEN
+    if fault == "checkout"
+      assert_includes @summary, "pot/master (-) — Failed"
+      return
+    end
     if failure
       assert_includes @summary, "| Failed |"
       refute_includes @summary, "Published"
@@ -226,7 +236,7 @@ class FootprintTest < WorkflowTest
   def test_checkout_and_missing_script_fail_before_generation
     {"checkout" => 1, "missing-script" => 127}.each do |fault, code|
       run_job(fault, code: code)
-      check_summary("-", "Failed")
+      check_summary("-", "Failed") unless fault == "checkout"
       assert_empty @calls
     end
   end

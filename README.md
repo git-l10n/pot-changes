@@ -42,15 +42,29 @@ check exits block publication.
   does not persist credentials. The [preparation script](.github/scripts/prepare-pot.sh)
   reads `git/git` and `pot/*` anonymously. A matching HTTP footprint
   skips both clones once the target is confirmed.
+  Even a hit pays for the scripts checkout. Its transfer size and
+  effect on elapsed time for hits and updates are still unmeasured.
 * Configure the `PUSH_TOKEN` secret for `togtig` with
   contents write access and permission to push to `pot/*` under branch
-  rules. Only the push step receives it.
+  rules. Only the push step receives it. It uses a temporary Git
+  askpass script and removes it on exit.
 * Build and push share a single job per branch. Trust the workflow
   maintainers, runner image, upstream builds, installers and release
   sources. A compromised release could replace its checksum too.
   Earlier steps can change PATH, Git configuration or running processes
   before credentials arrive. Never run untrusted PRs here. Stop publishing
   and reassess isolation if these assumptions change.
+
+### Workflow scripts
+
+Run from the workspace root, the [Bash scripts](.github/scripts/) split
+the job into preparation (`prepare-pot.sh`, `prepare-target.sh`),
+tool installation (`install-gettext.sh`, `install-git-po-helper.sh`),
+POT generation (`generate-pot.sh`), local reporting and commit
+(`commit-pot.sh`), push (`publish-pot.sh`) and reporting the job result
+(`summary.sh`). The workflow writes a short fallback summary if checkout
+fails or the summary script is unavailable. A missing script after a
+successful checkout fails the job even if the push succeeded.
 
 ### Running the tests
 
@@ -61,14 +75,14 @@ full PR diff. It has read-only access and does not publish POT files.
 
 Run `make` or `make help` to list the available targets.
 Run `make check` from the repository root with Make, Git,
-Bash, Ruby with Minitest, and actionlint installed. Install ShellCheck
-to let actionlint check the workflow's embedded shell scripts as well.
+Bash, Ruby with Minitest, actionlint and ShellCheck installed.
 
 ```sh
-make lint                       # Workflow, staged and unstaged whitespace, Ruby syntax
+make lint                       # Workflows, whitespace, Ruby syntax, bash -n and ShellCheck
 make test                       # All Minitest suites
 ruby test/test_footprint.rb     # One suite
 ```
 
-The tests use temporary local repositories and stub external services.
+The tests run scripts directly with Bash, exercise the inline summary
+dispatcher from the workflow, use temporary local repositories and stub external services.
 They require no GitHub credentials.
