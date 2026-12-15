@@ -105,5 +105,13 @@ then
 else
   test "$?" = 1
 fi
+# Archive only when there is already an update to publish.
+archived=$(python3 -I ../.github/scripts/archive-diffs.py "$date")
+if ((archived > 0))
+then
+  echo "Archived $archived daily reports"
+  echo "archived=$archived" >>"$GITHUB_OUTPUT"
+  message="$message (archived $archived reports)"
+fi
 git commit -m "$message"
 printf 'report=%s\nready=true\n' "$report_msg" >>"$GITHUB_OUTPUT"

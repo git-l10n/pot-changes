@@ -75,6 +75,7 @@ class WorkflowStructureTest < WorkflowTest
       "CHECK_RC" => '${{ steps.commit.outputs.check_status }}',
       "UNCERTAIN" => '${{ steps.commit.outputs.uncertain }}',
       "REPORT_PATH" => '${{ steps.commit.outputs.path }}',
+      "ARCHIVED" => '${{ steps.commit.outputs.archived }}',
       "PUSH_RESULT" => '${{ steps.publish.outcome }}'
     }, BY_ID.fetch("summary").fetch("env"))
   end

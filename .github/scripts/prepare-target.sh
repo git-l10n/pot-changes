@@ -16,6 +16,7 @@ then
     echo
     echo " - \`po/git.pot\`: generated from the corresponding branch of the git.git repository."
     echo " - \`<YYYY-mm-dd>.diff\`: changes of \"po/git.pot\" since last update."
+    echo " - \`<YYYY>/<YYYY-mm-dd>.diff\`: older reports archived by year."
   } >README.md
   git add README.md
   git commit -m "doc: add README"

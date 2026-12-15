@@ -1,6 +1,88 @@
 require_relative "pot_pipeline"
 
 class CommitPotTest < PotPipelineTest
+  def seed_reports(*names)
+    names.each do |name|
+      path = File.join(@tmp, "seed", name)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, "original #{name}\n")
+    end
+    File.write("#{@tmp}/seed/README.md", "Daily reports\n")
+    FileUtils.mkdir_p("#{@tmp}/seed/po")
+    File.write("#{@tmp}/seed/po/git.pot", "header\n\nB\n")
+    git("seed", "add", ".")
+    git("seed", "commit", "-m", "Seed daily reports")
+    git("seed", "push", "../target", "master:#{REF}")
+  end
+
+  def test_archive_batches_reports_with_a_pot_update
+    old = %w[2018-12-31.diff 2019-10-01.diff 2019-11-01.diff]
+    kept = %w[2019-11-02.diff 2019/2019-01-01.diff nested/2017-01-01.diff 2018-02-29.diff notes.diff]
+    seed_reports(*old, *kept)
+    before = head
+    run_job(source: @a)
+    check_summary(@a, "Published (POT updated), archived 3", "Passed", "2020-01-01.diff")
+    assert_equal before, git("target", "rev-parse", "#{REF}^")
+    files = git("target", "ls-tree", "-r", "--name-only", REF).lines.map(&:chomp)
+    old.each do |name|
+      refute_includes files, name
+      assert_equal "original #{name}", git("target", "show", "#{REF}:#{name[0, 4]}/#{name}")
+    end
+    kept.each { |name| assert_includes files, name }
+    assert_includes report, "+A"
+    run_job(skip: true)
+    refute_match(/^git mv /, @calls)
+  end
+
+  def test_three_month_boundary_and_leap_day_on_footprint_update
+    stub_command("date", "echo 2020-05-31")
+    seed_reports("2020-02-29.diff", "2020-03-31.diff", "2020-04-01.diff")
+    baseline = head
+    run_job
+    assert_equal ".latest-footprint", git("target", "diff", "--name-only", baseline, REF)
+    stub_command("date", "echo 2020-06-01")
+    run_job(skip: true)
+    refute_match(/^git mv /, @calls)
+  end
+
+  def test_archive_on_footprint_update_clamps_the_cutoff_to_month_end
+    stub_command("date", "echo 2020-04-30")
+    seed_reports("2019-12-31.diff", "2020-02-29.diff", "2020-03-01.diff")
+    run_job
+    check_summary(@b, "Published (footprint updated), archived 2")
+    assert_equal "original 2020-02-29.diff", git("target", "show", "#{REF}:2020/2020-02-29.diff")
+    assert_equal "original 2020-03-01.diff", git("target", "show", "#{REF}:2020-03-01.diff")
+    refute_includes @calls, "check-po"
+  end
+
+  def test_archive_conflict_blocks_publication
+    seed_reports("2019-01-01.diff", "2019/2019-01-01.diff")
+    before = head
+    run_job(code: 1)
+    assert_includes @log, "Refusing to overwrite"
+    refute_match(/^git (mv|push) /, @calls)
+    assert_equal before, head
+  end
+
+  def test_archive_checks_all_year_directories_before_moving_reports
+    seed_reports("2018-01-01.diff", "2019-01-01.diff", "2019")
+    before = head
+    run_job(code: 1)
+    refute_match(/^git (mv|push) /, @calls)
+    assert_includes @log, "Invalid archive directory: 2019"
+    assert_equal before, head
+  end
+
+  def test_archive_rejects_a_symlinked_year_directory
+    File.symlink("po", "#{@tmp}/seed/2019")
+    seed_reports("2019-01-01.diff")
+    before = head
+    run_job(code: 1)
+    assert_includes @log, "Invalid archive directory: 2019"
+    refute_match(/^git (mv|push) /, @calls)
+    assert_equal before, head
+  end
+
   def test_unchanged_footprint_and_pot_do_not_request_publication
     dir = new_workspace
     repo = init_target(dir)
@@ -11,11 +93,13 @@ class CommitPotTest < PotPipelineTest
     record = "#{@a}\trefs/heads/master\n"
     File.write("#{dir}/footprint.remote", record)
     File.write("#{dir}/pot-changes/.latest-footprint", record)
-    git(repo, "add", ".latest-footprint", "po/git.pot")
+    File.write("#{repo}/2018-01-01.diff", "keep")
+    git(repo, "add", ".latest-footprint", "po/git.pot", "2018-01-01.diff")
     git(repo, "-c", "user.name=Tester", "-c", "user.email=test@example.org", "commit", "-m", "Baseline")
     before = git(repo, "rev-parse", "HEAD")
     assert_empty run_script("commit", dir)
     assert_equal before, git(repo, "rev-parse", "HEAD")
+    assert_equal "keep", File.read("#{repo}/2018-01-01.diff")
     refute_includes File.read(@env["LOG"]), "check-po"
   end
 

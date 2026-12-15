@@ -15,8 +15,15 @@ then
   then
     publication="Published (POT updated)"
     report=$REPORT_PATH
+  elif test -n "$ARCHIVED"
+  then
+    publication="Published (footprint updated)"
   else
     publication="Published (footprint only)"
+  fi
+  if test -n "$ARCHIVED"
+  then
+    publication="$publication, archived $ARCHIVED"
   fi
 fi
 case "$CHECK_RC" in

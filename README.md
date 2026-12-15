@@ -14,9 +14,18 @@ are serialized across triggers. Find `po/git.pot` in the matching branch.
 
 Each branch records the source commit used for generation in `.latest-footprint`.
 A matching commit skips the build. The first publication initializes the POT.
-Later runs ignore header and source location changes and update only the
-footprint when messages are unchanged. Message changes, including reordering,
+Later runs ignore header and source location changes and update the
+footprint even when messages are unchanged. Message changes, including reordering,
 append a section to `YYYY-MM-DD.diff` on the target branch.
+
+Whenever an update is ready to commit, the workflow checks the dates in
+tracked daily report names at the branch root. If any report is more than
+three calendar months old, it moves all reports at least two months old
+to `YYYY/YYYY-MM-DD.diff` in the same commit. A missing day at month end
+uses the last day of that month. For example, on December 15 a report
+before September 15 triggers archiving through October 15 inclusive.
+Skipped runs leave reports alone. An archive path collision blocks the
+push and preserves both files.
 
 ### Reading the run summary
 
@@ -62,7 +71,9 @@ the job into preparation (`prepare-pot.sh`, `prepare-target.sh`),
 tool installation (`install-gettext.sh`, `install-git-po-helper.sh`),
 POT generation (`generate-pot.sh`), local reporting and commit
 (`commit-pot.sh`), push (`publish-pot.sh`) and reporting the job result
-(`summary.sh`). The workflow writes a short fallback summary if checkout
+(`summary.sh`). The commit step runs `archive-diffs.py` with Python 3
+and reports the archived count after a successful push.
+The workflow writes a short fallback summary if checkout
 fails or the summary script is unavailable. A missing script after a
 successful checkout fails the job even if the push succeeded.
 
@@ -75,7 +86,7 @@ full PR diff. It has read-only access and does not publish POT files.
 
 Run `make` or `make help` to list the available targets.
 Run `make check` from the repository root with Make, Git,
-Bash, Ruby with Minitest, actionlint and ShellCheck installed.
+Bash, Python 3.7+, Ruby with Minitest, actionlint and ShellCheck installed.
 
 ```sh
 make lint                       # Workflows, whitespace, Ruby syntax, bash -n and ShellCheck
