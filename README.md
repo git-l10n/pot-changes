@@ -80,9 +80,13 @@ Bash, Ruby with Minitest, actionlint and ShellCheck installed.
 ```sh
 make lint                       # Workflows, whitespace, Ruby syntax, bash -n and ShellCheck
 make test                       # All Minitest suites
-ruby test/test_footprint.rb     # One suite
+ruby test/test_prepare_pot.rb   # Snapshot selection, retries and footprint checks
+ruby test/test_pipeline.rb      # Cross-step scenarios
 ```
 
 The tests run scripts directly with Bash, exercise the inline summary
 dispatcher from the workflow, use temporary local repositories and stub external services.
-They require no GitHub credentials.
+They require no GitHub credentials. Run any `test/test_*.rb` file on its own
+with Ruby. The script suites include direct checks and job-level regressions.
+`test/test_workflow.rb` checks the YAML structure and `test/test_summary.rb`
+covers summary dispatch and fallback.
