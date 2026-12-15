@@ -157,18 +157,25 @@ write_record () {
   printf '%s\t%s\n' "$1" "$ref" >footprint.remote
 }
 
-# $1 is the path to compare with footprint.remote. The checked-out
-# pot-changes/.latest-footprint may be absent. A successful HTTP 200
-# download must leave a regular file at footprint.last.
+# $1 is the path to compare with footprint.remote.
+# $2 is required for an HTTP 200 download or optional for a tree entry.
+# Return 0 for a match, 1 for a mismatch or missing optional file,
+# and >1 for errors.
 footprint_matches () {
   local rc
+  case "$2" in
+    required|optional) ;;
+    *) echo "Invalid footprint policy: $2" >&2; return 2 ;;
+  esac
   if [[ -L $1 ]]
   then
     echo "Refusing symbolic link: $1" >&2
   elif [[ ! -e $1 ]]
   then
-    if [[ $1 == pot-changes/.latest-footprint ]]; then return 1; fi
-    echo "Missing downloaded footprint: $1" >&2
+    # optional: return 1 so footprint_decision treats the missing entry as a miss.
+    # required: report the missing download and fall through to return 2 (error).
+    if [[ $2 == optional ]]; then return 1; fi
+    echo "Missing required footprint: $1" >&2
   elif [[ ! -f $1 ]]
   then
     echo "Not a regular file: $1" >&2
@@ -184,9 +191,9 @@ footprint_matches () {
   return 2
 }
 
-# $1 is the downloaded or checked-out footprint path for footprint_matches.
+# $1 is the footprint path and $2 is its missing-file policy (required or optional).
 footprint_decision () {
-  if footprint_matches "$1"
+  if footprint_matches "$1" "$2"
   then
     echo hit
   elif [[ $? == 1 ]]
@@ -212,7 +219,7 @@ prepare_target () {
   code=$(download_record "$1") || return 1
   if [[ $code == 200 ]]
   then
-    decision=$(footprint_decision footprint.last) || return 1
+    decision=$(footprint_decision footprint.last required) || return 1
     if [[ $decision == hit ]]; then echo hit; return; fi
   fi
 
@@ -222,7 +229,7 @@ prepare_target () {
     log "target moved during clone: $1 -> $head"
     echo moved
   else
-    footprint_decision pot-changes/.latest-footprint
+    footprint_decision pot-changes/.latest-footprint optional
   fi
 }
 
@@ -258,7 +265,7 @@ prepare_snapshot () {
   if [[ $decision == generate ]]
   then
     source_oid=$(prepare_source) || return 1
-    decision=$(footprint_decision pot-changes/.latest-footprint) || return 1
+    decision=$(footprint_decision pot-changes/.latest-footprint optional) || return 1
   fi
   if [[ $decision == hit ]]
   then

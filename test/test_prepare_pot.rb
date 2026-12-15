@@ -58,6 +58,20 @@ class RetryGitTest < WorkflowTest
   end
 end
 
+class FootprintDecisionTest < WorkflowTest
+  def test_missing_file_policy_is_independent_of_path
+    script = File.expand_path("../#{SCRIPTS.fetch('skip-if-redundant')}", __dir__)
+    command = 'source "$1"; shift; footprint_decision "$@"'
+    {"optional" => [0, "generate\n", ""],
+     "required" => [1, "", "Missing required footprint: record\n"],
+     "unknown" => [1, "", "Invalid footprint policy: unknown\n"]}.each do |policy, expected|
+      out, err, status = Open3.capture3(@env, "bash", "-c", command, "test", script,
+                                       "record", policy, chdir: @tmp)
+      assert_equal expected, [status.exitstatus, out, err], policy
+    end
+  end
+end
+
 class PreparePotTest < PotPipelineTest
   def test_suffix_matches_do_not_shadow_exact_refs
     git("source", "update-ref", "refs/heads/archive/refs/heads/master", @a)
@@ -229,7 +243,7 @@ class PreparePotTest < PotPipelineTest
   def test_invalid_downloaded_records
     run_job
     stub_command("cmp", "exit 2")
-    {"missing-body" => "Missing downloaded footprint", "linked-body" => "Refusing symbolic link",
+    {"missing-body" => "Missing required footprint", "linked-body" => "Refusing symbolic link",
      "fifo-body" => "Not a regular file"}.each do |fault, reason|
       assert_record_failure(fault, "#{reason}: footprint.last", clones: 0)
       refute_match(/^cmp /, @calls)
