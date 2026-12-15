@@ -135,6 +135,10 @@ class FootprintTest < WorkflowTest
       echo 200
     BASH
     stub_command("make", <<~'BASH')
+      if [[ $FAULT == concurrent ]]
+      then
+        "$GIT" -C "$RUNNER_TEMP/writer" push origin HEAD:refs/heads/pot/master
+      fi
       mkdir -p git/po git/Documentation/config
       if test "$FAULT" != docs; then touch git/Documentation/config/example.adoc; fi
       if test "$FAULT" = input; then exit 0; fi
@@ -177,6 +181,7 @@ class FootprintTest < WorkflowTest
         else
           git(File.basename(dir), "init", "-b", "main")
           checkout_scripts(dir)
+          yield dir if block_given?
           File.unlink("#{dir}/#{SCRIPTS.fetch('skip-if-redundant')}") if fault == "missing-script"
         end
         next
@@ -212,6 +217,7 @@ class FootprintTest < WorkflowTest
       fields = File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
       if id == "skip-if-redundant"
         assert_empty Dir["#{dir}/.prepare-pot.*"]
+        assert File.directory?("#{dir}/.git")
         assert_equal fault != "missing-script", File.file?("#{dir}/.github/scripts/prepare-pot.sh")
         assert_empty fields unless status.success?
         assert_equal 2, File.readlines(@env["GITHUB_OUTPUT"]).length if status.success?
@@ -370,6 +376,51 @@ class FootprintTest < WorkflowTest
     git("target", "show", "#{REF}:2020-01-01.diff")
   end
 
+  def test_workspace_conflicts
+    run_job
+    before = head
+    %w[git pot-changes footprint.remote].each do |name|
+      [:file, :dangling].each do |kind|
+        path = nil
+        run_job(code: 1) do |dir|
+          path = File.join(dir, name)
+          kind == :file ? File.write(path, "keep") : File.symlink("missing", path)
+        end
+        assert_includes @prepare_log, "Already exists: #{name}"
+        assert_empty @calls
+        assert_equal before, head
+        if kind == :file
+          assert_equal "keep", File.read(path)
+        else
+          assert_equal "missing", File.readlink(path)
+        end
+      end
+    end
+  end
+
+  def test_concurrent_push_and_rerun
+    run_job
+    base = head
+    git(".", "clone", "-b", "pot/master", "target", "writer")
+    git("writer", "-c", "user.name=Writer", "-c", "user.email=writer@example.org",
+        "commit", "--allow-empty", "-m", "Concurrent update")
+    other = git("writer", "rev-parse", "HEAD")
+    git("source", "update-ref", "refs/heads/master", @a)
+    run_job("concurrent", code: 1)
+    assert_equal 1, @calls.scan(/^git push /).length
+    assert_equal other, head
+    assert_equal base, git("target", "rev-parse", "#{REF}^")
+    assert_empty git("target", "diff", "--name-only", base, REF)
+    check_tree(@b, "B")
+    run_job
+    assert_equal other, git("target", "rev-parse", "#{REF}^")
+    assert_equal 1, report.scan(/^#################### /).length
+    check_tree(@a, "A")
+    updated = head
+    run_job(skip: true)
+    assert_equal updated, head
+  end
+
   def test_actual_source_and_tree_hits
     run_job(source: @a)
     check_tree(@a, "A")
@@ -396,6 +447,8 @@ class FootprintTest < WorkflowTest
     run_job(source: @a)
     git("source", "update-ref", "refs/heads/master", @b)
     run_job
+    assert_equal ["git ls-remote", "git ls-remote", "curl", "git clone", "git clone"],
+                 @calls.scan(/^(?:git ls-remote|curl|git clone|sleep)/)
     check_tree(@b, "B")
     before = head
     old_report = report
@@ -414,7 +467,8 @@ class FootprintTest < WorkflowTest
     rollback = report
     run_job(skip: true)
     check_summary(@a, "Skipped")
-    refute_match(/^git clone /, @calls)
+    assert_equal ["git ls-remote", "git ls-remote", "curl", "git ls-remote"],
+                 @calls.scan(/^(?:git ls-remote|curl|git clone|sleep)/)
     assert_equal after, head
     assert_equal rollback, report
   end

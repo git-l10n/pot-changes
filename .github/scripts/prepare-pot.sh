@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
-upstream=https://github.com/git/git.git
-target="https://github.com/$GITHUB_REPOSITORY"
-ref="refs/heads/$BRANCH"
-pot_ref="refs/heads/pot/$BRANCH"
+readonly upstream=https://github.com/git/git.git
+readonly target="https://github.com/$GITHUB_REPOSITORY"
+readonly ref="refs/heads/$BRANCH"
+readonly pot_ref="refs/heads/pot/$BRANCH"
 readonly max_attempts=3 max_snapshots=3
 
 log () {
@@ -46,7 +46,7 @@ retry_git () {
 }
 
 # Map ls-remote's no-match status to an empty OID only here.
-lookup () {
+lookup_ref () {
   local line oid rc
   if line=$(retry_git "" ls-remote --exit-code "$1" "$2")
   then
@@ -101,7 +101,7 @@ write_record () {
 }
 
 # A missing tree entry is a normal miss, but a missing HTTP 200 body is not.
-record_matches () {
+footprint_matches () {
   local rc
   if [[ -L $1 ]]
   then
@@ -125,43 +125,34 @@ record_matches () {
   return 2
 }
 
-tree_decision () {
-  local rc
-  if record_matches pot-changes/.latest-footprint
+footprint_decision () {
+  if footprint_matches "$1"
   then
     echo hit
-  else
-    rc=$?
-    [[ $rc == 1 ]] || return 1
+  elif [[ $? == 1 ]]
+  then
     echo generate
+  else
+    return 1
   fi
-}
-
-remote_matches () {
-  local code
-  code=$(download_record "$1") || return 2
-  [[ $code == 200 ]] || return 1
-  record_matches footprint.last
 }
 
 # Return a decision on stdout, reserving nonzero status for errors.
 prepare_target () {
-  local head rc
+  local head code decision
   if [[ -z $1 ]]
   then
     git init --initial-branch "pot/$BRANCH" pot-changes >&2 || return 1
-    git -C pot-changes remote add origin "$target" || return 1
+    git -C pot-changes remote add origin "$target" >&2 || return 1
     echo generate
     return
   fi
 
-  if remote_matches "$1"
+  code=$(download_record "$1") || return 1
+  if [[ $code == 200 ]]
   then
-    echo hit
-    return
-  else
-    rc=$?
-    [[ $rc == 1 ]] || return 1
+    decision=$(footprint_decision footprint.last) || return 1
+    if [[ $decision == hit ]]; then echo hit; return; fi
   fi
 
   head=$(clone_branch "pot/$BRANCH" "$target" pot-changes) || return 1
@@ -170,13 +161,20 @@ prepare_target () {
     log "target moved during clone: $1 -> $head"
     echo moved
   else
-    tree_decision
+    footprint_decision pot-changes/.latest-footprint
   fi
 }
 
-target_current () {
+prepare_source () {
+  local head
+  head=$(clone_branch "$BRANCH" "$upstream" git) || return 1
+  write_record "$head" || return 1
+  echo "$head"
+}
+
+target_unchanged () {
   local current
-  current=$(lookup "$target" "$pot_ref") || return 2
+  current=$(lookup_ref "$target" "$pot_ref") || return 2
   if [[ $current != "$1" ]]
   then
     log "target moved before skip: $1 -> ${current:-missing}"
@@ -184,58 +182,81 @@ target_current () {
   fi
 }
 
-report_result () {
-  printf 'status=%s\noid=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT"
+prepare_snapshot () {
+  local source_oid target_oid decision
+  source_oid=$(lookup_ref "$upstream" "$ref") || return 1
+  if [[ -z $source_oid ]]; then echo "Missing upstream $ref" >&2; return 1; fi
+  write_record "$source_oid" || return 1
+  target_oid=$(lookup_ref "$target" "$pot_ref") || return 1
+  log "snapshot $1/$max_snapshots source=$source_oid target=${target_oid:-missing}"
+  decision=$(prepare_target "$target_oid") || return 1
+
+  if [[ $decision == generate ]]
+  then
+    source_oid=$(prepare_source) || return 1
+    decision=$(footprint_decision pot-changes/.latest-footprint) || return 1
+  fi
+  if [[ $decision == hit ]]
+  then
+    if target_unchanged "$target_oid"
+    then
+      log "skip $source_oid: matching footprint at $target_oid"
+      decision=skip
+    elif [[ $? == 1 ]]
+    then
+      decision=moved
+    else
+      return 1
+    fi
+  fi
+  printf '%s\t%s\n' "$decision" "$source_oid"
 }
 
-main () {
-  local round source_oid target_oid decision rc path
+create_workspace () {
+  local path
   for path in git pot-changes footprint.remote
   do
     if [[ -e $path || -L $path ]]; then echo "Already exists: $path" >&2; return 1; fi
   done
-  work=$(mktemp -d "$PWD/.prepare-pot.XXXXXXXX")
+  mktemp -d "$PWD/.prepare-pot.XXXXXXXX"
+}
+
+clean_snapshot () {
+  rm -rf git pot-changes footprint.remote footprint.last
+}
+
+main () {
+  local round result decision source_oid status
+  work=$(create_workspace) || return 1
   trap 'rm -rf -- "$work"' EXIT
-  cd "$work"
+  cd "$work" || return 1
 
   for ((round=1; round<=max_snapshots; round++))
   do
-    source_oid=$(lookup "$upstream" "$ref")
-    if [[ -z $source_oid ]]; then echo "Missing upstream $ref" >&2; return 1; fi
-    write_record "$source_oid"
-    target_oid=$(lookup "$target" "$pot_ref")
-    log "snapshot $round/$max_snapshots source=$source_oid target=${target_oid:-missing}"
-    decision=$(prepare_target "$target_oid")
-
-    if [[ $decision == generate ]]
+    result=$(prepare_snapshot "$round") || return 1
+    decision=${result%%$'\t'*}
+    source_oid=${result#*$'\t'}
+    if [[ ! $source_oid =~ ^[0-9a-f]{40}$ ]]
     then
-      source_oid=$(clone_branch "$BRANCH" "$upstream" git)
-      write_record "$source_oid"
-      decision=$(tree_decision)
+      log "invalid snapshot OID"
+      return 1
     fi
 
     case "$decision" in
       generate)
         log "generate for $source_oid: no matching footprint"
-        mv git pot-changes footprint.remote ..
-        report_result no "$source_oid"
-        return ;;
-      hit)
-        if target_current "$target_oid"
-        then
-          log "skip $source_oid: matching footprint at $target_oid"
-          report_result skip "$source_oid"
-          return
-        else
-          rc=$?
-          [[ $rc == 1 ]] || return 1
-        fi ;;
-      moved) ;;
-      *) return 1 ;;
+        mv git pot-changes footprint.remote .. || return 1
+        status=no ;;
+      skip) status=skip ;;
+      moved)
+        if ((round == max_snapshots)); then break; fi
+        log "snapshot retry $((round + 1))/$max_snapshots after target movement"
+        clean_snapshot || return 1
+        continue ;;
+      *) log "invalid snapshot decision"; return 1 ;;
     esac
-    if ((round == max_snapshots)); then break; fi
-    log "snapshot retry $((round + 1))/$max_snapshots after target movement"
-    rm -rf git pot-changes footprint.remote footprint.last
+    printf 'status=%s\noid=%s\n' "$status" "$source_oid" >>"$GITHUB_OUTPUT"
+    return
   done
   echo "Unable to obtain a stable snapshot of $pot_ref" >&2
   return 1
