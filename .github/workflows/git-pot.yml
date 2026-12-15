@@ -21,7 +21,12 @@ on:
 
 jobs:
   git-pot:
+    # All triggers publish to the same pot/<branch>.
+    concurrency:
+      group: ${{ github.workflow }}-${{ matrix.branch }}
+      cancel-in-progress: false
     strategy:
+      fail-fast: false
       matrix:
         # Check the following branches of the git.git repository.
         branch: [master, next, seen]
