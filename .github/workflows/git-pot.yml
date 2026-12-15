@@ -1,5 +1,6 @@
-# CI workflows for po/git.pot: generate "po/git.pot" from git.git
-# repository and show diffs on a daily basis.
+# Check git/git hourly and append POT changes to the day's report.
+# Set GIT_PO_HELPER_VERSION to pin a release. Public reads need no
+# credentials. PUSH_TOKEN must allow togtig to write pot/*.
 #
 # Keep the existing PUSH_TOKEN identity until branch rules, Actions write
 # access and downstream push triggers are verified for GITHUB_TOKEN.
@@ -12,14 +13,10 @@
 name: git-pot
 
 on:
-  # Schedule only works when the pipeline.yaml file is defined in default
-  # branch, i.e. the "main" branch.
+  # The hourly schedule uses git-pot.yml on the default branch (main).
   schedule:
     - cron: '51 */1 * * *'
 
-  # We can also trigger using manual event by an external schedule, when
-  # the schedule not works for some reasons, such as: the CI pipeline is
-  # not defined in the default branch.
   workflow_dispatch:
   push:
     branches:
@@ -88,7 +85,7 @@ jobs:
             then
               return 0
             fi
-            echo "status=skip" >> "$GITHUB_OUTPUT"
+            printf 'status=skip\noid=%s\n' "$source_oid" >>"$GITHUB_OUTPUT"
             exit 0
           }
 
@@ -164,7 +161,7 @@ jobs:
               rm -rf pot-changes git
               continue
             fi
-            echo "status=no" >> "$GITHUB_OUTPUT"
+            printf 'status=no\noid=%s\n' "$source_oid" >>"$GITHUB_OUTPUT"
             exit 0
           done
           echo "Unable to obtain a stable snapshot of $pot_ref" >&2
@@ -238,6 +235,7 @@ jobs:
           sudo apt-get install -q -y gettext
           check_gettext
       - name: generate po/git.pot
+        id: generate
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: |
           make -C git pot
@@ -247,6 +245,7 @@ jobs:
             cd pot-changes
             git add po/git.pot
             git commit -m "Initialize po/git.pot"
+            echo "initialized=true" >>"$GITHUB_OUTPUT"
           fi
       - name: Install git-po-helper
         if: steps.skip-if-redundant.outputs.status != 'skip'
@@ -354,6 +353,7 @@ jobs:
               0) ;;
               255)
                 LC_ALL=C grep '[^[:space:]]' "$diagnostics" >/dev/null
+                echo "uncertain=true" >>"$GITHUB_OUTPUT"
                 echo "::warning::结果不确定（check-po 255）"
                 printf '\n结果不确定（check-po 255）\n' >>"$diff" ;;
               *)
@@ -369,6 +369,7 @@ jobs:
             fi
             cp ../git/po/git.pot po/git.pot
             git add po/git.pot "$diff"
+            echo "path=$diff" >>"$GITHUB_OUTPUT"
             message="l10n: $BRANCH: changes of git.pot in $diff"
             report_msg="** changes of 'po/git.pot' is reported in $diff **"
           fi
@@ -382,6 +383,7 @@ jobs:
           git commit -m "$message"
           printf 'report=%s\nready=true\n' "$report_msg" >>"$GITHUB_OUTPUT"
       - name: push changes
+        id: publish
         if: steps.commit.outputs.ready == 'true'
         env:
           LOGIN_NAME: togtig
@@ -406,3 +408,47 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='' \
             git push "https://github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/pot/$BRANCH" &&
           printf >&2 "\n%s\n" "$report_msg"
+      - name: Summarize branch
+        if: always()
+        env:
+          SOURCE_OID: ${{ steps.skip-if-redundant.outputs.oid }}
+          STATUS: ${{ steps.skip-if-redundant.outputs.status }}
+          INITIALIZED: ${{ steps.generate.outputs.initialized }}
+          CHECK_RC: ${{ steps.commit.outputs.check_status }}
+          UNCERTAIN: ${{ steps.commit.outputs.uncertain }}
+          REPORT_PATH: ${{ steps.commit.outputs.path }}
+          PUSH_RESULT: ${{ steps.publish.outcome }}
+        run: |
+          publication=Failed
+          report=-
+          if test "$STATUS" = skip
+          then
+            publication=Skipped
+          elif test "$PUSH_RESULT" = success
+          then
+            if test "$INITIALIZED" = true
+            then
+              publication="Published (initialized)"
+            elif test -n "$REPORT_PATH"
+            then
+              publication="Published (POT updated)"
+              report=$REPORT_PATH
+            else
+              publication="Published (footprint only)"
+            fi
+          fi
+          case "$CHECK_RC" in
+            '') check="Not checked" ;;
+            0) check=Passed ;;
+            *) check="Failed ($CHECK_RC)" ;;
+          esac
+          if test "$UNCERTAIN" = true
+          then
+            check="Uncertain — 结果不确定（check-po 255）"
+          fi
+          {
+            echo '| Branch | Source OID | Publication | check-po | Report |'
+            echo '| --- | --- | --- | --- | --- |'
+            printf '| pot/%s | %s | %s | %s | %s |\n' \
+              "$BRANCH" "${SOURCE_OID:--}" "$publication" "$check" "$report"
+          } >>"$GITHUB_STEP_SUMMARY"

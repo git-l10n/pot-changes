@@ -134,40 +134,69 @@ class FootprintTest < WorkflowTest
     File.write(@env["LOG"], "")
     File.write(@env["GITHUB_OUTPUT"], "")
     dir = Dir.mktmpdir("job", @tmp)
+    @env["GITHUB_STEP_SUMMARY"] = "#{dir}/summary"
+    results = {}
+    failure = nil
     @log = +""
     STEPS.each do |step|
-      outputs = File.read(@env["GITHUB_OUTPUT"]).lines.map { |line| line.chomp.split("=", 2) }.to_h
+      outputs = results.fetch("commit", {})
       env = @env
-      if step["name"] == "push changes"
+      if step["name"] == "Summarize branch"
+        assert_equal "always()", step["if"]
+        env = @env.merge(step.fetch("env").transform_values do |expr|
+          id, field = expr.match(/\A\$\{\{ steps\.([\w-]+)\.(?:outputs\.)?(\w+) \}\}\z/).captures
+          results.dig(id, field) || ""
+        end)
+      elsif failure
+        next
+      elsif step["name"] == "push changes"
         assert_equal "steps.commit.outputs.ready == 'true'", step["if"]
         next unless outputs["ready"] == "true"
         env = @env.merge("PUSH_TOKEN" => TOKEN, "LOGIN_NAME" => step.dig("env", "LOGIN_NAME"),
                          "report_msg" => outputs.fetch("report"))
-      elsif outputs["status"] == "skip"
+      elsif results.dig("skip-if-redundant", "status") == "skip"
         assert_equal "steps.skip-if-redundant.outputs.status != 'skip'", step["if"]
         next
       end
       next if step["name"].start_with?("Install ")
       script = step.fetch("run")
+      File.write(@env["GITHUB_OUTPUT"], "")
       script = script.sub(/git push .*/, 'exit 97') if fault == "interrupt"
       output, status = Open3.capture2e(env, "bash", "-eo", "pipefail", "-c", script, chdir: dir)
       @log << output
       @calls = File.read(@env["LOG"])
+      if step["id"]
+        fields = File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
+        fields["outcome"] = status.success? ? "success" : "failure"
+        results[step["id"]] = fields
+      end
       refute_includes output + @calls + File.read(@env["GITHUB_OUTPUT"]), TOKEN
       assert_empty Dir["#{@tmp}/askpass.*"]
       Dir["#{dir}/*/.git/config"].each { |path| refute_includes File.read(path), TOKEN }
       unless status.success?
-        assert_equal code, status.exitstatus, output + @calls
-        return
+        refute failure, output
+        failure = status.exitstatus
       end
     end
-    assert_equal 0, code, @calls
-    assert_equal skip ? "status=skip\n" : "status=no\n", File.readlines(@env["GITHUB_OUTPUT"]).first
+    assert_equal code, failure || 0, @log + @calls
+    @summary = File.readlines(@env["GITHUB_STEP_SUMMARY"]).last.chomp
+    refute_includes @summary, TOKEN
+    if failure
+      assert_includes @summary, "| Failed |"
+      refute_includes @summary, "Published"
+      refute results.dig("commit", "ready") unless results.key?("publish")
+      return
+    end
+    assert_equal skip ? "skip" : "no", results.dig("skip-if-redundant", "status")
     if skip
       refute_match(/^(make |git (commit|push) )/, @calls)
     else
       assert_equal 1, @calls.scan(/^git push /).length
     end
+  end
+
+  def check_summary(oid, publication, check = "Not checked", path = "-")
+    assert_equal "| pot/master | #{oid} | #{publication} | #{check} | #{path} |", @summary
   end
 
   def test_only_push_receives_credentials
@@ -208,21 +237,29 @@ class FootprintTest < WorkflowTest
     BASH
     @env.update("LINE" => "1", "MESSAGES" => "one two")
     run_job
+    check_summary(@b, "Published (initialized)")
     @env["LINE"] = "2"
     git("source", "update-ref", "refs/heads/master", @a)
     run_job
     assert_equal ".latest-footprint", git("target", "diff", "--name-only", "#{REF}^", REF)
+    check_summary(@a, "Published (footprint only)")
     refute_includes @calls, "check-po"
     @env.update("MESSAGES" => "two one", "DIAGNOSTIC" => "success text")
     git("source", "update-ref", "refs/heads/master", @b)
     run_job
     old = report
+    check_summary(@b, "Published (POT updated)", "Passed", "2020-01-01.diff")
     assert_includes old, "success text"
     refute_includes @log, "::warning::"
     @env.update("MESSAGES" => "two three", "CHECK_RC" => "255",
                 "DIAGNOSTIC" => "first\n::error::$(exit 1)\n  last")
     git("source", "update-ref", "refs/heads/master", @a)
+    before = head
+    run_job("reject", code: 1)
+    check_summary(@a, "Failed", "Uncertain — 结果不确定（check-po 255）")
+    assert_equal before, head
     run_job
+    check_summary(@a, "Published (POT updated)", "Uncertain — 结果不确定（check-po 255）", "2020-01-01.diff")
     assert report.start_with?(old)
     assert_equal 2, report.scan(/^#################### /).length
     assert_includes report, '+msgid "three"'
@@ -257,7 +294,9 @@ class FootprintTest < WorkflowTest
       run_job(fault, code: code)
       assert_includes @log, "%3A%3Aerror%3A%3Afailed\n%23%23[error]bad" if fault == "9"
       refute_includes @calls, "git push "
-      refute_includes File.read(@env["GITHUB_OUTPUT"]), "ready=true"
+      check_summary(@a, "Failed", "Failed (255)") if %w[empty spaces writer].include?(fault)
+      check_summary(@a, "Failed", "Failed (#{code})") if %w[signal 126 127 9].include?(fault)
+      check_summary(@a, "Failed") if %w[-q -u msgcat input docs version].include?(fault)
       refute_includes @calls, "check-po" if %w[-q -u msgcat input docs version].include?(fault)
       assert_equal before, head
     end
@@ -279,9 +318,11 @@ class FootprintTest < WorkflowTest
   def test_actual_source_and_tree_hits
     run_job(source: @a)
     check_tree(@a, "A")
+    check_summary(@a, "Published (initialized)")
     first = head
     git("source", "update-ref", "refs/heads/master", @b)
     run_job(source: @a, skip: true)
+    check_summary(@a, "Skipped")
     assert_includes @calls, "git clone"
     run_job("404", skip: true)
     assert_equal 1, @calls.scan(/^git clone /).length
@@ -315,6 +356,7 @@ class FootprintTest < WorkflowTest
     assert_includes report, "-B\n+A"
     after = head
     run_job(skip: true)
+    check_summary(@a, "Skipped")
     refute_match(/^git clone /, @calls)
     assert_equal after, head
   end
@@ -362,6 +404,7 @@ class FootprintTest < WorkflowTest
     git("source", "update-ref", "refs/heads/master", @a)
     %w[network short wrong timeout 403 503 clone source-clone].each do |fault|
       run_job(fault, code: 1)
+      check_summary("-", "Failed")
       refute_match(/^git (init|push) /, @calls)
       assert_equal 3, @calls.scan(/^curl /).length if %w[timeout 403 503].include?(fault)
       assert_equal 3, @calls.scan(/^git clone .*pot-changes$/).length if fault == "clone"
@@ -380,6 +423,7 @@ class FootprintTest < WorkflowTest
       before = head
       git("source", "update-ref", "refs/heads/master", @a)
       run_job(fault, code: code)
+      check_summary(@a, "Failed", "Passed")
       assert_equal fault == "interrupt" ? 0 : 1, @calls.scan(/^git push /).length
       assert_equal before, head unless fault == "lost"
       run_job(skip: fault == "lost")
