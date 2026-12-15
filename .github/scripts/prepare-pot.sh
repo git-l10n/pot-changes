@@ -7,13 +7,28 @@ ref="refs/heads/$BRANCH"
 pot_ref="refs/heads/pot/$BRANCH"
 readonly max_attempts=3 max_snapshots=3
 
+log () {
+  printf '[%s] %s\n' "$BRANCH" "$*" >&2
+}
+
+network_retry () {
+  local attempt=$1 operation=$2 reason=$3
+  if ((attempt == max_attempts))
+  then
+    log "$operation failed ($reason), exhausted $max_attempts attempts"
+    return 1
+  fi
+  log "$operation failed ($reason), network retry $((attempt + 1))/$max_attempts"
+  sleep "$attempt"
+}
+
 # Only for ls-remote and clone. Discard partial output before retrying.
 retry_git () {
   local attempt rc output destination=$1
   shift
   for ((attempt=1; attempt<=max_attempts; attempt++))
   do
-    if output=$(git "$@")
+    if output=$(GIT_HTTP_LOW_SPEED_LIMIT=1024 GIT_HTTP_LOW_SPEED_TIME=60 git "$@" 2>/dev/null)
     then
       printf '%s' "$output"
       return
@@ -21,8 +36,12 @@ retry_git () {
       rc=$?
     fi
     if [[ -n $destination ]]; then rm -rf -- "$destination" || return 1; fi
-    if ((rc != 128 || attempt == max_attempts)); then return "$rc"; fi
-    sleep "$attempt" || return 1
+    if ((rc != 128))
+    then
+      if [[ $1 != ls-remote || $rc != 2 ]]; then log "$1 ${!#} failed (Git exit $rc)"; fi
+      return "$rc"
+    fi
+    network_retry "$attempt" "$1 ${!#}" "Git exit $rc" || return "$rc"
   done
 }
 
@@ -58,20 +77,22 @@ clone_branch () {
 
 download_record () {
   local url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$1/.latest-footprint"
-  local attempt code
+  local attempt code reason
   for ((attempt=1; attempt<=max_attempts; attempt++))
   do
-    if code=$(curl -q -sS -o footprint.last -w '%{http_code}' "$url")
+    if code=$(curl -q -s --connect-timeout 10 --max-time 30 --retry 0 \
+      -o footprint.last -w '%{http_code}' "$url")
     then
       case "$code" in
         200|404) echo "$code"; return ;;
-        429|5[0-9][0-9]) echo "HTTP $code reading $url" >&2 ;;
-        *) echo "HTTP $code reading $url" >&2; return 1 ;;
+        429|5[0-9][0-9]) reason="HTTP $code" ;;
+        *) log "download footprint failed (HTTP $code)"; return 1 ;;
       esac
+    else
+      reason="curl exit $?"
     fi
     rm -f footprint.last || return 1
-    if ((attempt == max_attempts)); then return 1; fi
-    sleep "$attempt" || return 1
+    network_retry "$attempt" "download footprint" "$reason" || return 1
   done
 }
 
@@ -146,6 +167,7 @@ prepare_target () {
   head=$(clone_branch "pot/$BRANCH" "$target" pot-changes) || return 1
   if [[ $head != "$1" ]]
   then
+    log "target moved during clone: $1 -> $head"
     echo moved
   else
     tree_decision
@@ -155,7 +177,11 @@ prepare_target () {
 target_current () {
   local current
   current=$(lookup "$target" "$pot_ref") || return 2
-  [[ $current == "$1" ]]
+  if [[ $current != "$1" ]]
+  then
+    log "target moved before skip: $1 -> ${current:-missing}"
+    return 1
+  fi
 }
 
 report_result () {
@@ -178,6 +204,7 @@ main () {
     if [[ -z $source_oid ]]; then echo "Missing upstream $ref" >&2; return 1; fi
     write_record "$source_oid"
     target_oid=$(lookup "$target" "$pot_ref")
+    log "snapshot $round/$max_snapshots source=$source_oid target=${target_oid:-missing}"
     decision=$(prepare_target "$target_oid")
 
     if [[ $decision == generate ]]
@@ -189,12 +216,14 @@ main () {
 
     case "$decision" in
       generate)
+        log "generate for $source_oid: no matching footprint"
         mv git pot-changes footprint.remote ..
         report_result no "$source_oid"
         return ;;
       hit)
         if target_current "$target_oid"
         then
+          log "skip $source_oid: matching footprint at $target_oid"
           report_result skip "$source_oid"
           return
         else
@@ -204,6 +233,8 @@ main () {
       moved) ;;
       *) return 1 ;;
     esac
+    if ((round == max_snapshots)); then break; fi
+    log "snapshot retry $((round + 1))/$max_snapshots after target movement"
     rm -rf git pot-changes footprint.remote footprint.last
   done
   echo "Unable to obtain a stable snapshot of $pot_ref" >&2

@@ -17,6 +17,7 @@ class FootprintTest < WorkflowTest
     assert status.success?, "git not found in PATH"
     @env.update(WORKFLOW.fetch("jobs").fetch("git-pot").fetch("env"))
     @env.update("PUSH_TOKEN" => nil, "LOGIN_NAME" => nil, "GIT_ASKPASS" => nil,
+                "GIT_HTTP_LOW_SPEED_LIMIT" => nil, "GIT_HTTP_LOW_SPEED_TIME" => nil,
                 "GIT_AUTHOR_NAME" => nil, "GIT_AUTHOR_EMAIL" => nil,
                 "GIT_COMMITTER_NAME" => nil, "GIT_COMMITTER_EMAIL" => nil,
                 "GIT" => git_path.chomp, "GIT_CONFIG_GLOBAL" => "/dev/null",
@@ -37,6 +38,10 @@ class FootprintTest < WorkflowTest
     @env["A"] = @a
     stub_command("sleep", ":")
     stub_command("git", <<~'BASH')
+      case "$1" in
+        ls-remote|clone) [[ $GIT_HTTP_LOW_SPEED_LIMIT == 1024 && $GIT_HTTP_LOW_SPEED_TIME == 60 ]] || exit 99 ;;
+        *) [[ -z ${GIT_HTTP_LOW_SPEED_LIMIT+x}${GIT_HTTP_LOW_SPEED_TIME+x} ]] || exit 99 ;;
+      esac
       fail_git () {
         if [[ $FAULT == "$1" ]]
         then
@@ -59,6 +64,7 @@ class FootprintTest < WorkflowTest
           if test "$repo" = target
           then
             case "$FAULT" in
+              recheck) if grep -q '^curl ' "$LOG"; then exit 128; fi ;;
               network) fail_git network ls-remote ;;
               short) printf 'abcd\t%s\n' "$4"; exit ;;
               wrong) printf '%s\trefs/heads/other\n' "$A"; exit ;;
@@ -104,6 +110,8 @@ class FootprintTest < WorkflowTest
     BASH
     stub_command("curl", <<~'BASH')
       url=${!#}
+      test "$*" = "-q -s --connect-timeout 10 --max-time 30 --retry 0 -o footprint.last -w %{http_code} $url"
+      if [[ $RECOVER == yes && $(grep -Fc "$url" "$LOG") -ge 3 ]]; then FAULT=; fi
       oid=${url%/*}
       oid=${oid##*/}
       if test -n "$MOVE_TARGET"
@@ -115,7 +123,7 @@ class FootprintTest < WorkflowTest
         missing-body) echo 200; exit ;;
         linked-body) ln -s footprint.remote footprint.last; echo 200; exit ;;
         fifo-body) mkfifo footprint.last; echo 200; exit ;;
-        timeout) echo 404; exit 28 ;;
+        timeout) echo 'partial body' >footprint.last; echo 404; exit 28 ;;
       esac
       if [[ $url == */pot/master/* ]]
       then
@@ -186,7 +194,15 @@ class FootprintTest < WorkflowTest
         next if %w[install-gettext install-git-po-helper].include?(id)
       end
       File.write(@env["GITHUB_OUTPUT"], "")
-      output, status = if id == "summary" && fault == "checkout"
+      output, status = if id == "skip-if-redundant"
+                         stdout, @prepare_log, result = Open3.capture3(env.merge(step_inputs(id, results)), "bash",
+                                                                      SCRIPTS.fetch(id), chdir: dir)
+                         assert_empty stdout
+                         refute_includes @prepare_log, "partial body"
+                         exports = @env.fetch("GITHUB_ENV")
+                         refute_match(/GIT_HTTP_LOW_SPEED_/, File.read(exports)) if File.exist?(exports)
+                         [@prepare_log, result]
+                       elsif id == "summary" && fault == "checkout"
                          dispatch_summary(dir, results)
                        else
                          run_workflow_step(id, dir: dir, env: env, results: results)
@@ -409,11 +425,17 @@ class FootprintTest < WorkflowTest
     git("source", "update-ref", "refs/heads/master", @b)
     run_job
     second = head
-    run_job(target: first)
-    assert_equal 2, @calls.scan(/^curl /).length
+    @env["RECOVER"] = "yes"
+    run_job("503", target: first)
+    @env.delete("RECOVER")
+    assert_equal 6, @calls.scan(/^curl /).length
+    assert_equal %w[1 2 1 2], @calls.scan(/^sleep (\d+)/).flatten
+    assert_match(/network retry 3\/3.*target moved before skip: #{second} -> #{first}.*snapshot retry 2\/3/m, @prepare_log)
+    assert_includes @prepare_log, "generate for #{@b}: no matching footprint"
     assert_equal first, git("target", "rev-parse", "#{REF}^")
     git("target", "update-ref", REF, first)
     run_job(target: second, skip: true)
+    assert_includes @prepare_log, "target moved during clone: #{first} -> #{second}"
     assert_equal 2, @calls.scan(/^curl /).length
     assert_equal second, head
   end
@@ -448,6 +470,8 @@ class FootprintTest < WorkflowTest
       "$GIT" -C "$repo" update-ref "$ref" "$next"
     BASH
     run_job("404", code: 1)
+    assert_equal %w[2/3 3/3], @prepare_log.scan(/snapshot retry (\S+)/).flatten
+    assert_includes @prepare_log, "Unable to obtain a stable snapshot"
     assert_equal 3, @calls.scan(/^git ls-remote .* refs\/heads\/master$/).length
     assert_equal 6, @calls.scan(/^git ls-remote .*pot\/master/).length
     assert_equal 3, @calls.scan(/^curl /).length
@@ -527,6 +551,35 @@ class FootprintTest < WorkflowTest
     refute_match(/^git init /, @calls)
     git("target", "merge-base", "--is-ancestor", @b, REF)
     check_tree(@b, "B")
+  end
+
+  def test_download_recovery_and_failed_recheck
+    run_job(source: @a)
+    git("source", "update-ref", "refs/heads/master", @b)
+    run_job
+    before = head
+    old_report = report
+    @env["RECOVER"] = "yes"
+    {"timeout" => "curl exit 28", "429" => "HTTP 429", "503" => "HTTP 503"}.each do |fault, reason|
+      run_job(fault, skip: true)
+      assert_equal ["git ls-remote", "git ls-remote", "curl", "sleep 1", "curl", "sleep 2", "curl", "git ls-remote"],
+                   @calls.scan(/^(?:git ls-remote|curl|sleep \d+)/)
+      assert_equal %w[2/3 3/3].map { |n| "[master] download footprint failed (#{reason}), network retry #{n}" },
+                   @prepare_log.lines.grep(/network retry/).map(&:chomp)
+      assert_includes @prepare_log, "skip #{@b}: matching footprint at #{before}"
+      assert_equal({"status" => "skip", "oid" => @b}, @outputs.fetch("skip-if-redundant"))
+      assert_equal before, head
+    end
+    @env.delete("RECOVER")
+    run_job("recheck", code: 1)
+    assert_equal ["curl", "git ls-remote", "sleep 1", "git ls-remote", "sleep 2", "git ls-remote"],
+                 @calls.lines.drop_while { |line| !line.start_with?("curl ") }.join.scan(/^(?:git ls-remote|curl|sleep \d+)/)
+    assert_equal %w[2/3 3/3], @prepare_log.scan(/network retry (\S+)/).flatten
+    assert_includes @prepare_log, "[master] ls-remote #{REF} failed (Git exit 128), exhausted 3 attempts"
+    refute_match(/snapshot retry/, @prepare_log)
+    refute_match(/^(make |git (clone|commit|push) )/, @calls)
+    assert_equal before, head
+    assert_equal old_report, report
   end
 
   def test_lookup_and_read_errors
