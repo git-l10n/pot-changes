@@ -48,7 +48,12 @@ check exits block publication.
   before credentials arrive. Never run untrusted PRs here. Stop publishing
   and reassess isolation if these assumptions change.
 
-### Local checks
+### Running the tests
+
+The [Tests workflow](.github/workflows/test.yml) runs `make check` on
+Ubuntu for pushes outside `pot/*`, pull requests targeting `main`, and
+manual runs. It also checks whitespace in the latest commit or the
+full PR diff. It has read-only access and does not publish POT files.
 
 Run `make` or `make help` to list the available targets.
 Run `make check` from the repository root with Make, Git,
