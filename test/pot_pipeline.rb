@@ -97,7 +97,7 @@ class PotPipelineTest < PotRepositoryTest
     @summary = File.readlines(@env["GITHUB_STEP_SUMMARY"]).last.chomp
     refute_includes @summary, TOKEN
     if fault == "checkout"
-      assert_includes @summary, "pot/master (-) — Failed"
+      assert_includes @summary, "pot/#{@env.fetch('BRANCH')} (-) — Failed"
       return
     end
     if failure
@@ -115,6 +115,6 @@ class PotPipelineTest < PotRepositoryTest
   end
 
   def check_summary(oid, publication, check = "Not checked", path = "-")
-    assert_equal "| pot/master | #{oid} | #{publication} | #{check} | #{path} |", @summary
+    assert_equal "| pot/#{@env.fetch('BRANCH')} | #{oid} | #{publication} | #{check} | #{path} |", @summary
   end
 end

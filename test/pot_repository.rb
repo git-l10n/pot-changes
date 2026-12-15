@@ -68,16 +68,20 @@ class PotRepositoryTest < WorkflowTest
     File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
   end
 
+  def target_ref
+    "refs/heads/pot/#{@env.fetch('BRANCH')}"
+  end
+
   def head
-    git("target", "rev-parse", REF)
+    git("target", "rev-parse", target_ref)
   end
 
   def check_tree(oid, message)
-    assert_equal "#{oid}\trefs/heads/master", git("target", "show", "#{REF}:.latest-footprint")
-    assert_equal "header\n\n#{message}", git("target", "show", "#{REF}:po/git.pot")
+    assert_equal "#{oid}\trefs/heads/#{@env.fetch('BRANCH')}", git("target", "show", "#{target_ref}:.latest-footprint")
+    assert_equal "header\n\n#{message}", git("target", "show", "#{target_ref}:po/git.pot")
   end
 
   def report
-    git("target", "show", "#{REF}:2020-01-01.diff")
+    git("target", "show", "#{target_ref}:2020-01-01.diff")
   end
 end

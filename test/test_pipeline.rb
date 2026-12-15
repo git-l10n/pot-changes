@@ -1,6 +1,29 @@
 require_relative "pot_pipeline"
 
 class PipelineTest < PotPipelineTest
+  WORKFLOW.dig("jobs", "git-pot", "strategy", "matrix", "branch").each do |branch|
+    define_method("test_publication_cycle_for_#{branch}") do
+      @env["BRANCH"] = branch
+      source_ref = "refs/heads/#{branch}"
+      git("source", "update-ref", source_ref, @a)
+      run_job
+      check_tree(@a, "A")
+      check_summary(@a, "Published (initialized)")
+      first = head
+
+      run_job(skip: true)
+      check_summary(@a, "Skipped")
+      refute_match(/^git clone /, @calls)
+      assert_equal first, head
+
+      git("source", "update-ref", source_ref, @b)
+      run_job
+      check_tree(@b, "B")
+      check_summary(@b, "Published (POT updated)", "Passed", "2020-01-01.diff")
+      assert_equal first, git("target", "rev-parse", "#{target_ref}^")
+    end
+  end
+
   def test_checkout_and_missing_script_fail_before_generation
     {"checkout" => 1, "missing-script" => 127}.each do |fault, code|
       run_job(fault, code: code)

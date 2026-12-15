@@ -21,8 +21,8 @@ module PotStubs
           test "$FAULT" != commit || exit 42 ;;
         ls-remote)
           case "$4" in
-            refs/heads/master) repo=source ;;
-            refs/heads/pot/master) repo=target ;;
+            "refs/heads/$BRANCH") repo=source ;;
+            "refs/heads/pot/$BRANCH") repo=target ;;
             *) exit 98 ;;
           esac
           if test "$repo" = target
@@ -42,22 +42,22 @@ module PotStubs
               test "$FAULT" != source-clone || exit 128
               if [[ $FAULT == tag ]]
               then
-                "$GIT" -C "$RUNNER_TEMP/source" update-ref -d refs/heads/master
+                "$GIT" -C "$RUNNER_TEMP/source" update-ref -d "refs/heads/$BRANCH"
               fi
               if test -n "$TARGET_AT_CLONE"
               then
-                "$GIT" -C "$RUNNER_TEMP/target" update-ref refs/heads/pot/master "$TARGET_AT_CLONE"
+                "$GIT" -C "$RUNNER_TEMP/target" update-ref "refs/heads/pot/$BRANCH" "$TARGET_AT_CLONE"
               fi
               if test -n "$MOVE_SOURCE"
               then
-                "$GIT" -C "$RUNNER_TEMP/source" update-ref refs/heads/master "$MOVE_SOURCE"
+                "$GIT" -C "$RUNNER_TEMP/source" update-ref "refs/heads/$BRANCH" "$MOVE_SOURCE"
               fi ;;
             pot-changes) repo=target; fail_git clone clone pot-changes ;;
           esac
           exec "$GIT" clone "${@:2:$#-3}" "file://$RUNNER_TEMP/$repo" "${!#}" ;;
         push)
           test "$2" = "https://github.com/owner/test"
-          test "$3" = "HEAD:refs/heads/pot/master"
+          test "$3" = "HEAD:refs/heads/pot/$BRANCH"
           test "$GIT_TERMINAL_PROMPT" = 0
           test -x "$GIT_ASKPASS"
           if grep -Fq "$PUSH_TOKEN" "$GIT_ASKPASS"; then exit 99; fi
@@ -83,7 +83,7 @@ module PotStubs
       oid=${oid##*/}
       if test -n "$MOVE_TARGET"
       then
-        "$GIT" -C "$RUNNER_TEMP/target" update-ref refs/heads/pot/master "$MOVE_TARGET"
+        "$GIT" -C "$RUNNER_TEMP/target" update-ref "refs/heads/pot/$BRANCH" "$MOVE_TARGET"
       fi
       case "$FAULT" in
         403|404|429|503) echo "$FAULT"; exit ;;
@@ -92,9 +92,9 @@ module PotStubs
         fifo-body) mkfifo footprint.last; echo 200; exit ;;
         timeout) echo 'partial body' >footprint.last; echo 404; exit 28 ;;
       esac
-      if [[ $url == */pot/master/* ]]
+      if [[ $url == */pot/"$BRANCH"/* ]]
       then
-        printf '%s\trefs/heads/master\n' "$A" >footprint.last
+        printf '%s\trefs/heads/%s\n' "$A" "$BRANCH" >footprint.last
       elif ! "$GIT" -C "$RUNNER_TEMP/target" show "$oid:.latest-footprint" >footprint.last 2>/dev/null
       then
         echo 404; exit
@@ -107,7 +107,7 @@ module PotStubs
     stub_command("make", <<~'BASH')
       if [[ $FAULT == concurrent ]]
       then
-        "$GIT" -C "$RUNNER_TEMP/writer" push origin HEAD:refs/heads/pot/master
+        "$GIT" -C "$RUNNER_TEMP/writer" push origin "HEAD:refs/heads/pot/$BRANCH"
       fi
       mkdir -p git/po git/Documentation/config
       if test "$FAULT" != docs; then touch git/Documentation/config/example.adoc; fi
