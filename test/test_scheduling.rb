@@ -3,6 +3,10 @@ require_relative "workflow"
 class SchedulingTest < WorkflowTest
   JOB = WORKFLOW.fetch("jobs").fetch("git-pot")
 
+  def test_matrix_job_timeout
+    assert_equal 15, JOB.fetch("timeout-minutes")
+  end
+
   def test_triggers_share_one_group_per_target_branch
     # YAML 1.1 parses the unquoted "on" key as true.
     triggers = WORKFLOW["on"] || WORKFLOW.fetch(true)
