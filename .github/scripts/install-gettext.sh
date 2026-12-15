@@ -32,6 +32,10 @@ then
   lib="$dir/usr/lib/$multiarch${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   if LD_LIBRARY_PATH="$lib" check_gettext "$bin/"
   then
+    # We unpacked gettext under RUNNER_TEMP without installing it system-wide.
+    # For later steps in this job, GitHub Actions prepends the binary directory
+    # to PATH via GITHUB_PATH and sets LD_LIBRARY_PATH via GITHUB_ENV so the
+    # dynamic linker can find the unpacked shared libraries.
     echo "$bin" >> "$GITHUB_PATH"
     echo "LD_LIBRARY_PATH=$lib" >> "$GITHUB_ENV"
     exit 0

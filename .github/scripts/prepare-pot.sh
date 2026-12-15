@@ -7,10 +7,14 @@ readonly ref="refs/heads/$BRANCH"
 readonly pot_ref="refs/heads/pot/$BRANCH"
 readonly max_attempts=3 max_snapshots=3
 
+# $* is the message to prefix with $BRANCH and write to stderr.
 log () {
   printf '[%s] %s\n' "$BRANCH" "$*" >&2
 }
 
+# $1 is the failed attempt number (starting at 1).
+# $2 is the operation, e.g. "ls-remote refs/heads/master" or "download footprint".
+# $3 is the failure reason, e.g. "Git exit 128" or "HTTP 503", respectively.
 network_retry () {
   local attempt=$1 operation=$2 reason=$3
   if ((attempt == max_attempts))
@@ -69,6 +73,7 @@ retry_git () {
     fi
     if ((rc != 128))
     then
+      # Pass ls-remote's no-match status (2) to lookup_ref without logging an error.
       if [[ $operation != ls-remote || $rc != 2 ]]; then log "$operation ${!#} failed (Git exit $rc)"; fi
       return "$rc"
     fi
@@ -76,6 +81,7 @@ retry_git () {
   done
 }
 
+# $1 is the full ref name to find in the ls-remote output on stdin.
 # ls-remote also matches at slash boundaries. A suffix alone is a miss.
 exact_ref_oid () {
   local line oid name found=
@@ -95,6 +101,7 @@ exact_ref_oid () {
   printf '%s' "$found"
 }
 
+# $1 is the remote URL and $2 the full ref name, including refs/heads/.
 lookup_ref () {
   local lines rc
   if lines=$(retry_git ls-remote --exit-code "$1" "$2")
@@ -104,10 +111,14 @@ lookup_ref () {
     return 1
   else
     rc=$?
+    # git ls-remote --exit-code returns 2 when no refs match.
+    # This test returns success with no OID for that case and fails otherwise.
     [[ $rc == 2 ]]
   fi
 }
 
+# $1 is the branch name without refs/heads/, $2 the remote URL,
+# and $3 the destination directory for the shallow clone.
 clone_branch () {
   local actual_ref oid
   retry_git clone --depth 1 --single-branch --branch "$1" "$2" "$3" >&2 || return 1
@@ -119,6 +130,7 @@ clone_branch () {
   echo "$oid"
 }
 
+# $1 is the target commit OID from which to download .latest-footprint.
 download_record () {
   local url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$1/.latest-footprint"
   local attempt code reason
@@ -140,11 +152,14 @@ download_record () {
   done
 }
 
+# $1 is the upstream commit OID to record alongside $ref in footprint.remote.
 write_record () {
   printf '%s\t%s\n' "$1" "$ref" >footprint.remote
 }
 
-# A missing tree entry is a normal miss, but a missing HTTP 200 body is not.
+# $1 is the path to compare with footprint.remote. The checked-out
+# pot-changes/.latest-footprint may be absent. A successful HTTP 200
+# download must leave a regular file at footprint.last.
 footprint_matches () {
   local rc
   if [[ -L $1 ]]
@@ -169,6 +184,7 @@ footprint_matches () {
   return 2
 }
 
+# $1 is the downloaded or checked-out footprint path for footprint_matches.
 footprint_decision () {
   if footprint_matches "$1"
   then
@@ -181,6 +197,7 @@ footprint_decision () {
   fi
 }
 
+# $1 is the target branch tip OID, or empty if the branch is missing.
 # Return a decision on stdout, reserving nonzero status for errors.
 prepare_target () {
   local head code decision
@@ -209,6 +226,7 @@ prepare_target () {
   fi
 }
 
+# No arguments. Clone $BRANCH from $upstream and record its actual HEAD.
 prepare_source () {
   local head
   head=$(clone_branch "$BRANCH" "$upstream" git) || return 1
@@ -216,6 +234,7 @@ prepare_source () {
   echo "$head"
 }
 
+# $1 is the target tip OID observed at the start of this snapshot.
 target_unchanged () {
   local current
   current=$(lookup_ref "$target" "$pot_ref") || return 2
@@ -226,6 +245,7 @@ target_unchanged () {
   fi
 }
 
+# $1 is the snapshot attempt number (starting at 1) for logging.
 prepare_snapshot () {
   local source_oid target_oid decision
   source_oid=$(lookup_ref "$upstream" "$ref") || return 1
@@ -256,6 +276,7 @@ prepare_snapshot () {
   printf '%s\t%s\n' "$decision" "$source_oid"
 }
 
+# No arguments. Create a temporary directory under $PWD and print its path.
 create_workspace () {
   local path
   for path in git pot-changes footprint.remote
@@ -265,10 +286,13 @@ create_workspace () {
   mktemp -d "$PWD/.prepare-pot.XXXXXXXX"
 }
 
+# No arguments. Run inside the temporary workspace to discard this snapshot.
 clean_snapshot () {
   rm -rf git pot-changes footprint.remote footprint.last
 }
 
+# No arguments. Read BRANCH and GITHUB_REPOSITORY from the environment
+# and append the step outputs to the file named by GITHUB_OUTPUT.
 main () {
   local round result decision source_oid status
   work=$(create_workspace) || return 1

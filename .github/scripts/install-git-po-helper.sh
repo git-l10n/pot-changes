@@ -35,4 +35,7 @@ sha256sum --check --strict "$asset.sha256"
 chmod +x "$asset"
 mv "$asset" git-po-helper
 ./git-po-helper version
+# git-po-helper lives under RUNNER_TEMP. GitHub Actions prepends this
+# directory to PATH via GITHUB_PATH so later steps in this job can run
+# git-po-helper by name.
 printf '%s\n' "$install_dir" >>"$GITHUB_PATH"
