@@ -1,0 +1,48 @@
+
+
+#################### Tue, 15 Dec 2026 10:27:31 +0000 ####################
+
+--- po/git.pot.old	2026-12-15 10:27:31.583726671 +0000
++++ po/git.pot.new	2026-12-15 10:27:31.641725954 +0000
+@@ -15546,6 +15546,10 @@
+ msgid "commit-graph extra-edges pointer out of bounds"
+ msgstr ""
+ 
++#, c-format
++msgid "missing parent %s for commit %s"
++msgstr ""
++
+ msgid "Loading known commits in commit graph"
+ msgstr ""
+ 
+@@ -15785,13 +15789,13 @@
+ msgid "Failed to start the FSEventStream"
+ msgstr ""
+ 
+-msgid "inotify watch limit reached; increase fs.inotify.max_user_watches"
+-msgstr ""
+-
+ #, c-format
+ msgid "inotify_add_watch('%s') failed"
+ msgstr ""
+ 
++msgid "inotify watch limit reached; increase fs.inotify.max_user_watches"
++msgstr ""
++
+ msgid "inotify_rm_watch() failed"
+ msgstr ""
+ 
+
+结果不确定（check-po 255）
+
+
+-------------------- git-po-helper check-po po/git.pot --------------------
+
+❌ CamelCase config variables
+    ERROR   [git.pot]   entry at L17851 (msgid): should use "core.repositoryFormatVersion" in msgid: "core.repositoryformatversion to 1.\\nPlease set it for migration"
+    ERROR   [git.pot]   entry at L17851 (msgid): should use "core.repositoryFormatVersion" in msgid: "for example:\\ngit config core.repositoryformatversion 1"
+    ERROR   [git.pot]   entry at L23546 (msgid): should use "http.proactiveAuth" in msgid: "http.proactiveauth"
+    ERROR   [git.pot]   entry at L23570 (msgid): should use "http.cookieFile" in msgid: "ing to read cookies from http.cookiefile '-'"
+    ERROR   [git.pot]   entry at L23574 (msgid): should use "http.cookieFile" in msgid: "tp.savecookies for empty http.cookiefile"
+ERROR: 6610 entries checked, 543 config variables, 5 mismatched
+ERROR: check-po command failed
