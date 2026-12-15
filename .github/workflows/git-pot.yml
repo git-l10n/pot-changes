@@ -1,7 +1,13 @@
 # CI workflows for po/git.pot: generate "po/git.pot" from git.git
 # repository and show diffs on a daily basis.
 #
-# NOTE: must define the secret "PUSH_TOKEN" for this repository on GitHub.
+# Keep the existing PUSH_TOKEN identity until branch rules, Actions write
+# access and downstream push triggers are verified for GITHUB_TOKEN.
+# This single job trusts workflow maintainers, the runner image, git/git
+# builds (master, next, seen), installers and release sources. A compromised
+# release can replace both binary and checksum. Earlier steps can alter
+# PATH, Git config or processes on this shared runner. Never run untrusted
+# PRs here. Stop publishing and reassess runner isolation if trust changes.
 #
 name: git-pot
 
@@ -19,6 +25,8 @@ on:
     branches:
       - main
 
+permissions: {}
+
 jobs:
   git-pot:
     # All triggers publish to the same pot/<branch>.
@@ -35,7 +43,6 @@ jobs:
     env:
       AUTHOR_NAME: GotGit
       AUTHOR_EMAIL: gotgit@qq.com
-      LOGIN_NAME: togtig
     steps:
       - name: skip if the commit was already tested
         id: skip-if-redundant
@@ -275,7 +282,8 @@ jobs:
           mv "$asset" git-po-helper
           ./git-po-helper version
           printf '%s\n' "$install_dir" >>"$GITHUB_PATH"
-      - name: upload changes and report
+      - name: commit changes and report
+        id: commit
         if: steps.skip-if-redundant.outputs.status != 'skip'
         run: |
           report_msg="" &&
@@ -313,7 +321,30 @@ jobs:
             git commit -m "no l10n changes on $date" &&
             report_msg="** nothing changed in 'po/git.pot' on $date **"
           fi &&
-          git push \
-            https://${{ env.LOGIN_NAME }}:${{ secrets.PUSH_TOKEN }}@github.com/${{ github.repository }} \
-            HEAD:refs/heads/pot/${{ matrix.branch }} &&
+          printf 'report=%s\nready=true\n' "$report_msg" >>"$GITHUB_OUTPUT"
+      - name: push changes
+        if: steps.commit.outputs.ready == 'true'
+        env:
+          BRANCH: ${{ matrix.branch }}
+          LOGIN_NAME: togtig
+          PUSH_TOKEN: ${{ secrets.PUSH_TOKEN }}
+          report_msg: ${{ steps.commit.outputs.report }}
+        run: |
+          set +x
+          : "${PUSH_TOKEN:?Missing PUSH_TOKEN}"
+          cd pot-changes
+          askpass=$(mktemp "$RUNNER_TEMP/askpass.XXXXXXXX")
+          trap 'rm -f "$askpass"' EXIT
+          cat >"$askpass" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            "Username for 'https://github.com': "*) printf '%s\n' "$LOGIN_NAME" ;;
+            "Password for 'https://$LOGIN_NAME@github.com': "*) printf '%s\n' "$PUSH_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          LC_ALL=C GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 \
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='' \
+            git push "https://github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/pot/$BRANCH" &&
           printf >&2 "\n%s\n" "$report_msg"

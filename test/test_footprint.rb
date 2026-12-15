@@ -2,6 +2,7 @@ require_relative "workflow"
 
 class FootprintTest < WorkflowTest
   REF = "refs/heads/pot/master"
+  TOKEN = "placeholder-secret"
 
   def git(repo, *args)
     output, status = Open3.capture2e(@env, @env["GIT"], "-C", "#{@tmp}/#{repo}", *args)
@@ -14,7 +15,8 @@ class FootprintTest < WorkflowTest
     # Resolve the real Git before adding the stub. command is a shell builtin.
     git_path, status = Open3.capture2("sh", "-c", "command -v git")
     assert status.success?, "git not found in PATH"
-    @env.update("GIT" => git_path.chomp, "GIT_CONFIG_GLOBAL" => "/dev/null",
+    @env.update("PUSH_TOKEN" => nil, "LOGIN_NAME" => nil, "GIT_ASKPASS" => nil,
+                "GIT" => git_path.chomp, "GIT_CONFIG_GLOBAL" => "/dev/null",
                 "GIT_ALLOW_PROTOCOL" => "file", "BRANCH" => "master", "GITHUB_REPOSITORY" => "owner/test",
                 "GITHUB_OUTPUT" => "#{@tmp}/output", "GIT_AUTHOR_DATE" => "2020-01-01T00:00:00Z",
                 "GIT_COMMITTER_DATE" => "2020-01-01T00:00:00Z")
@@ -65,6 +67,15 @@ class FootprintTest < WorkflowTest
           esac
           exec "$GIT" clone "${@:2:$#-3}" "file://$RUNNER_TEMP/$repo" "${!#}" ;;
         push)
+          test "$2" = "https://github.com/owner/test"
+          test "$3" = "HEAD:refs/heads/pot/master"
+          test "$GIT_TERMINAL_PROMPT" = 0
+          test -x "$GIT_ASKPASS"
+          if grep -Fq "$PUSH_TOKEN" "$GIT_ASKPASS"; then exit 99; fi
+          auth=$(printf 'url=%s\n\n' "$2" | "$GIT" credential fill)
+          grep -qx "username=$LOGIN_NAME" <<<"$auth"
+          grep -qx "password=$PUSH_TOKEN" <<<"$auth"
+          if "$GIT_ASKPASS" "Password for 'https://other.example': "; then exit 99; fi
           test "$FAULT" != reject || exit 1
           "$GIT" push "$RUNNER_TEMP/target" "${!#}"
           test "$FAULT" != lost || exit 128
@@ -109,27 +120,49 @@ class FootprintTest < WorkflowTest
     File.write(@env["GITHUB_OUTPUT"], "")
     dir = Dir.mktmpdir("job", @tmp)
     STEPS.each do |step|
-      if File.read(@env["GITHUB_OUTPUT"]).include?("status=skip")
+      outputs = File.read(@env["GITHUB_OUTPUT"]).lines.map { |line| line.chomp.split("=", 2) }.to_h
+      env = @env
+      if step["name"] == "push changes"
+        assert_equal "steps.commit.outputs.ready == 'true'", step["if"]
+        next unless outputs["ready"] == "true"
+        env = @env.merge("PUSH_TOKEN" => TOKEN, "LOGIN_NAME" => step.dig("env", "LOGIN_NAME"),
+                         "report_msg" => outputs.fetch("report"))
+      elsif outputs["status"] == "skip"
         assert_equal "steps.skip-if-redundant.outputs.status != 'skip'", step["if"]
         next
       end
       next if step["name"].start_with?("Install ")
       script = step.fetch("run").gsub('${{ matrix.branch }}', "master").gsub(/\$\{\{ .*? \}\}/, "test")
       script = script.sub(/git push .*/, 'exit 97') if fault == "interrupt"
-      output, status = Open3.capture2e(@env, "bash", "-eo", "pipefail", "-c", script, chdir: dir)
+      output, status = Open3.capture2e(env, "bash", "-eo", "pipefail", "-c", script, chdir: dir)
       @calls = File.read(@env["LOG"])
+      refute_includes output + @calls + File.read(@env["GITHUB_OUTPUT"]), TOKEN
+      assert_empty Dir["#{@tmp}/askpass.*"]
+      Dir["#{dir}/*/.git/config"].each { |path| refute_includes File.read(path), TOKEN }
       unless status.success?
         assert_equal code, status.exitstatus, output + @calls
         return
       end
     end
     assert_equal 0, code, @calls
-    assert_equal skip ? "status=skip\n" : "status=no\n", File.read(@env["GITHUB_OUTPUT"])
+    assert_equal skip ? "status=skip\n" : "status=no\n", File.readlines(@env["GITHUB_OUTPUT"]).first
     if skip
       refute_match(/^(make |git (commit|push) )/, @calls)
     else
       assert_equal 1, @calls.scan(/^git push /).length
     end
+  end
+
+  def test_only_push_receives_credentials
+    assert_equal({}, WORKFLOW.fetch("permissions"))
+    job = WORKFLOW.fetch("jobs").fetch("git-pot")
+    refute job.key?("permissions")
+    push = STEPS.find { |step| step["name"] == "push changes" }
+    assert_equal '${{ secrets.PUSH_TOKEN }}', push.dig("env", "PUSH_TOKEN")
+    assert_equal "togtig", push.dig("env", "LOGIN_NAME")
+    assert_equal 1, WORKFLOW.to_s.scan(/secrets\./).length
+    refute_match(/GITHUB_ENV|secrets\./, push.fetch("run"))
+    refute_match(/PUSH_TOKEN|LOGIN_NAME|github\.token/, [WORKFLOW["env"], job["env"], STEPS - [push]].to_s)
   end
 
   def head
