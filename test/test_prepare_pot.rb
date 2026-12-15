@@ -142,7 +142,7 @@ class PreparePotTest < PotPipelineTest
   def test_source_advances_between_lookup_and_clone
     git("source", "update-ref", "refs/heads/master", @a)
     run_job(source: @b)
-    assert_match(/git init .*pot\/master.*git clone .* git\n.*make -C git pot.*git push /m, @calls)
+    assert_match(/git init .*pot\/master.*git clone .* git\n.*make -C git -j8 pot.*git push /m, @calls)
     check_tree(@b, "B")
   end
 

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
-make -C git pot
+# Match Git's ci/lib.sh parallelism for this build only.
+jobs=$(nproc)
+jobs=$((2 * jobs))
+make -C git -j"$jobs" pot
 if [[ ! -f git/po/git.pot || ! -r git/po/git.pot || ! -s git/po/git.pot ]]
 then
   echo "Missing, unreadable or empty git/po/git.pot" >&2

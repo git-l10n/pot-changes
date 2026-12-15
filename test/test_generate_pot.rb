@@ -25,6 +25,12 @@ class GeneratePotTest < PotRepositoryTest
     assert_equal first, git(@repo, "rev-parse", "HEAD")
   end
 
+  def test_parallelism_tracks_available_processors
+    stub_command("nproc", "echo 3")
+    run_script("generate", @dir)
+    assert_equal ["make -C git -j6 pot\n"], File.readlines(@env["LOG"]).grep(/^make /)
+  end
+
   def test_empty_pot_fails_before_initialization
     stub_command("make", "mkdir -p git/po; touch git/po/git.pot")
     assert_empty run_script("generate", @dir, code: 1)

@@ -106,6 +106,7 @@ module PotStubs
   end
 
   def stub_build
+    stub_command("nproc", "echo 4")
     stub_command("make", <<~'BASH')
       if [[ $FAULT == concurrent ]]
       then
