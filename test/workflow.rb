@@ -6,6 +6,8 @@ require "yaml"
 class WorkflowTest < Minitest::Test
   WORKFLOW = YAML.load_file(File.expand_path("../.github/workflows/git-pot.yml", __dir__))
   STEPS = WORKFLOW.fetch("jobs").fetch("git-pot").fetch("steps")
+  BY_ID = STEPS.to_h { |step| [step.fetch("id"), step] }
+  SCRIPTS = {"skip-if-redundant" => ".github/scripts/prepare-pot.sh"}
 
   def setup
     @tmp = Dir.mktmpdir("git-pot")
@@ -27,7 +29,20 @@ class WorkflowTest < Minitest::Test
     File.chmod(0755, path)
   end
 
-  def run_script(script)
-    Open3.capture2e(@env, "bash", "-eo", "pipefail", "-c", script, chdir: @tmp)
+  def checkout_scripts(dir)
+    FileUtils.mkdir_p("#{dir}/.github")
+    FileUtils.cp_r(File.expand_path("../.github/scripts", __dir__), "#{dir}/.github")
+  end
+
+  def run_workflow_step(id, dir: @tmp, env: @env, results: {})
+    step = BY_ID.fetch(id)
+    inputs = step.fetch("env", {}).reject { |_, value| value.start_with?('${{ vars.', '${{ secrets.') }
+    inputs.transform_values! do |value|
+      match = value.match(/\A\$\{\{ steps\.([\w-]+)\.(?:outputs\.)?(\w+) \}\}\z/)
+      match ? results.dig(*match.captures) || "" : value
+    end
+    # Only steps still awaiting extraction run inline.
+    args = SCRIPTS.key?(id) ? [SCRIPTS.fetch(id)] : ["-eo", "pipefail", "-c", step.fetch("run")]
+    Open3.capture2e(env.merge(inputs), "bash", *args, chdir: dir)
   end
 end

@@ -1,7 +1,6 @@
 require_relative "workflow"
 
 class GettextTest < WorkflowTest
-  INSTALL = STEPS.find { |step| step["name"] == "Install gettext" }
   TOOLS = %w[xgettext msgcat msgfmt msgmerge]
 
   def setup
@@ -42,7 +41,7 @@ class GettextTest < WorkflowTest
 
   def check_install(scenario, actions, code: 0, unpacked: false)
     @env["SCENARIO"] = scenario
-    output, status = run_script(INSTALL.fetch("run"))
+    output, status = run_workflow_step("install-gettext")
     calls = File.read(@env["LOG"])
     assert_equal code, status.exitstatus, output + calls
     assert_equal actions, calls.scan(/^apt-get (\w+)/).flatten, calls

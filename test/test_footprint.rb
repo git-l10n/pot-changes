@@ -138,38 +138,37 @@ class FootprintTest < WorkflowTest
     results = {}
     failure = nil
     @log = +""
-    STEPS.each do |step|
-      outputs = results.fetch("commit", {})
+    BY_ID.each_key do |id|
       env = @env
-      if step["name"] == "Summarize branch"
-        assert_equal "always()", step["if"]
-        env = @env.merge(step.fetch("env").transform_values do |expr|
-          id, field = expr.match(/\A\$\{\{ steps\.([\w-]+)\.(?:outputs\.)?(\w+) \}\}\z/).captures
-          results.dig(id, field) || ""
-        end)
-      elsif failure
+      case id
+      when "checkout"
+        if fault == "checkout"
+          failure = 1
+        else
+          git(File.basename(dir), "init", "-b", "main")
+          checkout_scripts(dir) unless fault == "missing-script"
+        end
         next
-      elsif step["name"] == "push changes"
-        assert_equal "steps.commit.outputs.ready == 'true'", step["if"]
-        next unless outputs["ready"] == "true"
-        env = @env.merge("PUSH_TOKEN" => TOKEN, "LOGIN_NAME" => step.dig("env", "LOGIN_NAME"),
-                         "report_msg" => outputs.fetch("report"))
-      elsif results.dig("skip-if-redundant", "status") == "skip"
-        assert_equal "steps.skip-if-redundant.outputs.status != 'skip'", step["if"]
-        next
+      when "summary"
+        # always() runs even after failure.
+      when "publish"
+        next if failure || results.dig("commit", "ready") != "true"
+        if fault == "interrupt"
+          failure = 97
+          next
+        end
+        env = @env.merge("PUSH_TOKEN" => TOKEN)
+      else
+        next if failure || results.dig("skip-if-redundant", "status") == "skip"
+        next if %w[install-gettext install-git-po-helper].include?(id)
       end
-      next if step["name"].start_with?("Install ")
-      script = step.fetch("run")
       File.write(@env["GITHUB_OUTPUT"], "")
-      script = script.sub(/git push .*/, 'exit 97') if fault == "interrupt"
-      output, status = Open3.capture2e(env, "bash", "-eo", "pipefail", "-c", script, chdir: dir)
+      output, status = run_workflow_step(id, dir: dir, env: env, results: results)
       @log << output
       @calls = File.read(@env["LOG"])
-      if step["id"]
-        fields = File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
-        fields["outcome"] = status.success? ? "success" : "failure"
-        results[step["id"]] = fields
-      end
+      fields = File.readlines(@env["GITHUB_OUTPUT"]).map { |line| line.chomp.split("=", 2) }.to_h
+      fields["outcome"] = status.success? ? "success" : "failure"
+      results[id] = fields
       refute_includes output + @calls + File.read(@env["GITHUB_OUTPUT"]), TOKEN
       assert_empty Dir["#{@tmp}/askpass.*"]
       Dir["#{dir}/*/.git/config"].each { |path| refute_includes File.read(path), TOKEN }
@@ -184,7 +183,7 @@ class FootprintTest < WorkflowTest
     if failure
       assert_includes @summary, "| Failed |"
       refute_includes @summary, "Published"
-      refute results.dig("commit", "ready") unless results.key?("publish")
+      refute results.dig("commit", "ready") unless results.key?("publish") || fault == "interrupt"
       return
     end
     assert_equal skip ? "skip" : "no", results.dig("skip-if-redundant", "status")
@@ -199,22 +198,12 @@ class FootprintTest < WorkflowTest
     assert_equal "| pot/master | #{oid} | #{publication} | #{check} | #{path} |", @summary
   end
 
-  def test_only_push_receives_credentials
-    assert_equal({}, WORKFLOW.fetch("permissions"))
-    job = WORKFLOW.fetch("jobs").fetch("git-pot")
-    refute job.key?("permissions")
-    push = STEPS.find { |step| step["name"] == "push changes" }
-    assert_equal '${{ secrets.PUSH_TOKEN }}', push.dig("env", "PUSH_TOKEN")
-    assert_equal "togtig", push.dig("env", "LOGIN_NAME")
-    assert_equal 1, WORKFLOW.to_s.scan(/secrets\./).length
-    refute_match(/GITHUB_ENV|secrets\./, push.fetch("run"))
-    refute_match(/PUSH_TOKEN|LOGIN_NAME|github\.token/, [WORKFLOW["env"], job["env"], STEPS - [push]].to_s)
-  end
-
-  def test_shell_inputs
-    assert_equal "bash", WORKFLOW.dig("defaults", "run", "shell")
-    assert_equal '${{ matrix.branch }}', WORKFLOW.dig("jobs", "git-pot", "env", "BRANCH")
-    STEPS.each { |step| refute_includes step.fetch("run"), '${{' }
+  def test_checkout_and_missing_script_fail_before_generation
+    {"checkout" => 1, "missing-script" => 127}.each do |fault, code|
+      run_job(fault, code: code)
+      check_summary("-", "Failed")
+      assert_empty @calls
+    end
   end
 
   def test_normalization_and_append

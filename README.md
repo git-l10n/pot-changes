@@ -37,10 +37,14 @@ check exits block publication.
 * Set the repository variable `GIT_PO_HELPER_VERSION` to a release tag
   such as `v0.11.2` to pin the helper. An empty value selects the latest
   release. The workflow verifies the matching release checksum.
-* Reads are public. Configure the `PUSH_TOKEN` secret for `togtig` with
+* The job grants `GITHUB_TOKEN` only `contents: read` to check out
+  `.github/scripts/` at the triggering commit with depth 1. Checkout
+  does not persist credentials. The [preparation script](.github/scripts/prepare-pot.sh)
+  reads `git/git` and `pot/*` anonymously. A matching HTTP footprint
+  skips both clones once the target is confirmed.
+* Configure the `PUSH_TOKEN` secret for `togtig` with
   contents write access and permission to push to `pot/*` under branch
-  rules. Only the push step receives it. The workflow grants no
-  `GITHUB_TOKEN` permissions.
+  rules. Only the push step receives it.
 * Build and push share a single job per branch. Trust the workflow
   maintainers, runner image, upstream builds, installers and release
   sources. A compromised release could replace its checksum too.
