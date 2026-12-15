@@ -5,7 +5,9 @@ class GettextTest < WorkflowTest
 
   def setup
     super
-    @env.update("GITHUB_ENV" => "#{@tmp}/github-env", "LD_LIBRARY_PATH" => "/existing")
+    checkout_scripts(@tmp)
+    @env["LD_LIBRARY_PATH"] = "/existing"
+    stub_command("git", "exit 99")
     TOOLS.each do |tool|
       stub_command(tool, <<~'BASH')
         case "$0" in
@@ -45,10 +47,13 @@ class GettextTest < WorkflowTest
     calls = File.read(@env["LOG"])
     assert_equal code, status.exitstatus, output + calls
     assert_equal actions, calls.scan(/^apt-get (\w+)/).flatten, calls
+    refute_match(/^git /, calls)
     if unpacked
       bin = File.read(@env["GITHUB_PATH"]).chomp
       assert_equal Dir.glob("#{@tmp}/gettext.*/usr/bin"), [bin]
       assert_equal "LD_LIBRARY_PATH=#{File.dirname(bin)}/lib/test-arch:/existing\n", File.read(@env["GITHUB_ENV"])
+      output, status = run_after_install("msgcat", "--version")
+      assert status.success?, output
     else
       refute File.exist?(@env["GITHUB_PATH"])
       refute File.exist?(@env["GITHUB_ENV"])

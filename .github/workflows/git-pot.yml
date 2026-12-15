@@ -85,50 +85,7 @@ jobs:
       - name: Install gettext
         id: install-gettext
         if: steps.skip-if-redundant.outputs.status != 'skip'
-        run: |
-          check_gettext () {
-            local tool
-            for tool in xgettext msgcat msgfmt msgmerge
-            do
-              "${1-}$tool" --version >/dev/null || return 1
-            done
-          }
-          if check_gettext
-          then
-            exit 0
-          fi
-
-          # Reuse the runner's index and avoid system installation hooks.
-          dir=$(mktemp -d "$RUNNER_TEMP/gettext.XXXXXX")
-          cd "$dir"
-          updated=false
-          downloaded=true
-          if ! apt-get download gettext
-          then
-            sudo apt-get update -q
-            updated=true
-            apt-get download gettext || downloaded=false
-          fi
-          if $downloaded &&
-             dpkg-deb -x gettext_*.deb "$dir" &&
-             multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
-          then
-            bin="$dir/usr/bin"
-            lib="$dir/usr/lib/$multiarch${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            if LD_LIBRARY_PATH="$lib" check_gettext "$bin/"
-            then
-              echo "$bin" >> "$GITHUB_PATH"
-              echo "LD_LIBRARY_PATH=$lib" >> "$GITHUB_ENV"
-              exit 0
-            fi
-          fi
-
-          if ! $updated
-          then
-            sudo apt-get update -q
-          fi
-          sudo apt-get install -q -y gettext
-          check_gettext
+        run: bash .github/scripts/install-gettext.sh
       - name: generate po/git.pot
         id: generate
         if: steps.skip-if-redundant.outputs.status != 'skip'
@@ -147,42 +104,7 @@ jobs:
         if: steps.skip-if-redundant.outputs.status != 'skip'
         env:
           GIT_PO_HELPER_VERSION: ${{ vars.GIT_PO_HELPER_VERSION }}
-        run: |
-          releases=https://github.com/git-l10n/git-po-helper/releases
-          tag="$GIT_PO_HELPER_VERSION"
-          if test -z "$tag"
-          then
-            release_url=$(curl --fail --silent --show-error --head --location \
-              --retry 3 --output /dev/null --write-out '%{url_effective}' \
-              "$releases/latest")
-            tag=${release_url#"$releases/tag/"}
-          fi
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          then
-            echo 'Expected a git-po-helper release tag (vMAJOR.MINOR.PATCH)' >&2
-            exit 1
-          fi
-
-          arch=$(dpkg --print-architecture)
-          asset="git-po-helper-linux-$arch"
-          url="$releases/download/$tag"
-          echo "Installing $asset from release $tag"
-          install_dir=$(mktemp -d "$RUNNER_TEMP/git-po-helper.XXXXXXXX")
-          cd "$install_dir"
-          curl --fail --fail-early --silent --show-error --location --retry 3 \
-            --remote-name "$url/$asset" --remote-name "$url/$asset.sha256"
-          # Reject checksums that only verify an unrelated file.
-          checksum=$(cat "$asset.sha256")
-          if [[ ! "$checksum" =~ ^[[:xdigit:]]{64}" "[\ *]"$asset"$ ]]
-          then
-            echo "Invalid checksum file for $asset" >&2
-            exit 1
-          fi
-          sha256sum --check --strict "$asset.sha256"
-          chmod +x "$asset"
-          mv "$asset" git-po-helper
-          ./git-po-helper version
-          printf '%s\n' "$install_dir" >>"$GITHUB_PATH"
+        run: bash .github/scripts/install-git-po-helper.sh
       - name: commit changes and report
         id: commit
         if: steps.skip-if-redundant.outputs.status != 'skip'

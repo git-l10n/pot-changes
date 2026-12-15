@@ -7,7 +7,11 @@ class WorkflowTest < Minitest::Test
   WORKFLOW = YAML.load_file(File.expand_path("../.github/workflows/git-pot.yml", __dir__))
   STEPS = WORKFLOW.fetch("jobs").fetch("git-pot").fetch("steps")
   BY_ID = STEPS.to_h { |step| [step.fetch("id"), step] }
-  SCRIPTS = {"skip-if-redundant" => ".github/scripts/prepare-pot.sh"}
+  SCRIPTS = {
+    "skip-if-redundant" => ".github/scripts/prepare-pot.sh",
+    "install-gettext" => ".github/scripts/install-gettext.sh",
+    "install-git-po-helper" => ".github/scripts/install-git-po-helper.sh"
+  }
 
   def setup
     @tmp = Dir.mktmpdir("git-pot")
@@ -15,6 +19,7 @@ class WorkflowTest < Minitest::Test
       "PATH" => "#{@tmp}:#{ENV.fetch('PATH')}",
       "RUNNER_TEMP" => @tmp,
       "GITHUB_PATH" => "#{@tmp}/github-path",
+      "GITHUB_ENV" => "#{@tmp}/github-env",
       "LOG" => "#{@tmp}/calls"
     }
   end
@@ -32,6 +37,22 @@ class WorkflowTest < Minitest::Test
   def checkout_scripts(dir)
     FileUtils.mkdir_p("#{dir}/.github")
     FileUtils.cp_r(File.expand_path("../.github/scripts", __dir__), "#{dir}/.github")
+  end
+
+  # Simulate the runner applying installer exports to a fresh process.
+  def run_after_install(*command)
+    env = @env.dup
+    File.foreach(env.fetch("GITHUB_PATH")) do |line|
+      env["PATH"] = "#{line.chomp}:#{env.fetch('PATH')}"
+    end
+    exports = env.fetch("GITHUB_ENV")
+    if File.exist?(exports)
+      File.foreach(exports) do |line|
+        key, value = line.chomp.split("=", 2)
+        env[key] = value
+      end
+    end
+    Open3.capture2e(env, *command, chdir: @tmp)
   end
 
   def run_workflow_step(id, dir: @tmp, env: @env, results: {})

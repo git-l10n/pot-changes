@@ -5,6 +5,7 @@ class HelperReleaseTest < WorkflowTest
 
   def setup
     super
+    checkout_scripts(@tmp)
     @env.update("GIT_PO_HELPER_VERSION" => "", "ARCH" => "amd64", "FAILURE" => "")
     stub_command("dpkg", 'test "$1" = --print-architecture && echo "$ARCH"')
     stub_command("git", "exit 99")
@@ -45,6 +46,9 @@ class HelperReleaseTest < WorkflowTest
       assert_equal "helper version", calls.lines.last.chomp
       dir = File.readlines(@env["GITHUB_PATH"]).last.chomp
       assert File.executable?("#{dir}/git-po-helper")
+      output, status = run_after_install("git-po-helper", "check-po", "po/git.pot")
+      assert status.success?, output
+      assert_equal "helper check-po po/git.pot", File.readlines(@env["LOG"]).last.chomp
     end
   end
 
